@@ -31,9 +31,13 @@ if [ -z "$bin" ]; then
 	case "$arch" in x86_64) arch=amd64 ;; aarch64) arch=arm64 ;; esac
 	if [ -x "bin/censys_go-$os-$arch" ]; then
 		bin="bin/censys_go-$os-$arch"
-	else
+	elif command -v go >/dev/null 2>&1 && [ -f main.go ]; then
 		bin="$(mktemp -d)/censys_go"
 		go build -o "$bin" . || exit 1
+	else
+		echo "no usable binary: expected bin/censys_go-$os-$arch (executable)." >&2
+		echo "On WSL, unpack inside the Linux filesystem (~), not under /mnt/c, or run: chmod +x bin/*" >&2
+		exit 1
 	fi
 fi
 bin="$(cd "$(dirname "$bin")" && pwd)/$(basename "$bin")"
