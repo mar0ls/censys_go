@@ -22,11 +22,21 @@ cd "$(dirname "$0")/.."
 : "${CENSYS_TOKEN:?set CENSYS_TOKEN}"
 : "${CENSYS_ORG:?set CENSYS_ORG; this script is for the commands that need one}"
 
+# Which binary to test: BIN if set, else a prebuilt one in ./bin for this
+# system (what the test bundle ships), else build from source.
 bin="${BIN:-}"
 if [ -z "$bin" ]; then
-	bin="$(mktemp -d)/censys_go"
-	go build -o "$bin" . || exit 1
+	os="$(uname -s | tr '[:upper:]' '[:lower:]')"
+	arch="$(uname -m)"
+	case "$arch" in x86_64) arch=amd64 ;; aarch64) arch=arm64 ;; esac
+	if [ -x "bin/censys_go-$os-$arch" ]; then
+		bin="bin/censys_go-$os-$arch"
+	else
+		bin="$(mktemp -d)/censys_go"
+		go build -o "$bin" . || exit 1
+	fi
 fi
+bin="$(cd "$(dirname "$bin")" && pwd)/$(basename "$bin")"
 
 out="${OUT:-org-check-out}"
 mkdir -p "$out"
