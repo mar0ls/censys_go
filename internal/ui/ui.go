@@ -2,7 +2,7 @@
 //
 // Prompts, progress and status messages go to the message writer (stderr);
 // results go to the output writer (stdout). Keeping them apart is what lets
-// `censys > hits.ndjson` produce a clean file while the operator still sees
+// `censys_go > hits.ndjson` produce a clean file while the operator still sees
 // what is happening.
 package ui
 
@@ -95,11 +95,14 @@ func (u *UI) Run(ctx context.Context) error {
 		{"Show credits and usage", u.credits},
 		{"Search hosts", u.search},
 		{"View host", u.host},
+		{"Enrich host (no credits)", u.enrich},
 		{"Bulk view hosts", u.bulk},
 		{"Aggregate", u.aggregate},
 		{"Certificate lookup", u.certificate},
 		{"Hosts serving a certificate (pivot)", u.certHosts},
 		{"Host timeline", u.timeline},
+		{"Service history of a host", u.serviceHistory},
+		{"DNS lookup (name or address)", u.dns},
 		{"Output format", u.chooseFormat},
 		{"Configure credentials", u.configure},
 	}

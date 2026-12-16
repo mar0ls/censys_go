@@ -2,6 +2,8 @@ package hunt
 
 import (
 	"net/netip"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -121,5 +123,30 @@ func TestReadTargets(t *testing.T) {
 func TestReadTargetsFileMissing(t *testing.T) {
 	if _, errs := ReadTargetsFile("/nonexistent/ips.txt"); len(errs) == 0 {
 		t.Error("ReadTargetsFile succeeded on a missing file")
+	}
+}
+
+func TestReadTargetsFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "ips.txt")
+	if err := os.WriteFile(path, []byte("198.51.100.1\n\n198.51.100.1\nnot-an-ip\n198.51.100.2\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	targets, errs := ReadTargetsFile(path)
+	if len(targets) != 2 || targets[0] != "198.51.100.1" || targets[1] != "198.51.100.2" {
+		t.Errorf("targets = %v, want the two distinct valid addresses", targets)
+	}
+	if len(errs) != 1 || !strings.Contains(errs[0].Error(), "not-an-ip") {
+		t.Errorf("errs = %v, want one error naming the bad line", errs)
+	}
+}
+
+func TestReadTargetsFileErrors(t *testing.T) {
+	if targets, errs := ReadTargetsFile(""); targets != nil || len(errs) != 1 {
+		t.Errorf("empty path = %v, %v", targets, errs)
+	}
+	targets, errs := ReadTargetsFile(filepath.Join(t.TempDir(), "missing.txt"))
+	if targets != nil || len(errs) != 1 || !strings.Contains(errs[0].Error(), "opening") {
+		t.Errorf("missing file = %v, %v", targets, errs)
 	}
 }

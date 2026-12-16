@@ -211,3 +211,6 @@ func deref[T any](p *T) T {
 	}
 	return *p
 }
+
+// SoftwareLabel renders an Attribute as "vendor product version" for display.
+func SoftwareLabel(a components.Attribute) string { return softwareLabel(a) }

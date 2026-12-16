@@ -75,6 +75,12 @@ func (c *Client) CreditUsage(ctx context.Context, days int) (*components.CreditU
 		return nil, fmt.Errorf("invalid start date %q: %w", start, err)
 	}
 
+	// A token with no organization has only the user wallet, whose usage lives on
+	// its own endpoint.
+	if c.orgID == "" {
+		return c.userCreditUsage(ctx, *startDate)
+	}
+
 	resp, err := c.sdk.AccountManagement.GetOrganizationCreditUsage(ctx,
 		operations.V3AccountmanagementOrgCreditsUsageRequest{
 			OrganizationID: c.orgID,
@@ -108,4 +114,20 @@ func NextExpiry(credits *components.OrganizationCredits) *components.CreditExpir
 		}
 	}
 	return soonest
+}
+
+// userCreditUsage reads the usage report for the user wallet.
+func (c *Client) userCreditUsage(ctx context.Context, start sdktypes.Date) (*components.CreditUsageReport, error) {
+	resp, err := c.sdk.AccountManagement.GetUserCreditsUsage(ctx, operations.V3AccountmanagementUserCreditsUsageRequest{
+		StartDate:   &start,
+		Granularity: operations.V3AccountmanagementUserCreditsUsageQueryParamGranularityDaily,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("fetching credit usage: %w", err)
+	}
+	result := resp.GetResponseEnvelopeCreditUsageReport().GetResult()
+	if result == nil {
+		return nil, errors.New("credit usage: response carried no result")
+	}
+	return result, nil
 }

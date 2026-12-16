@@ -54,7 +54,7 @@ func run() int {
 		fmt.Fprintf(os.Stderr, "[Error] %v\n", err)
 		return exitUsage
 	default:
-		fmt.Fprintf(os.Stderr, "[Error] %s\n", censysx.Explain(err))
+		fmt.Fprintf(os.Stderr, "[Error] %s\n", censysx.Describe(err))
 		return exitError
 	}
 }

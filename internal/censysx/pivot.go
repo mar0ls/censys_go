@@ -46,6 +46,7 @@ type CertObservationParams struct {
 // certificate off one panel and the endpoint returns the rest of the fleet,
 // including hosts that have since gone dark and so no longer appear in a live
 // search.
+//
 // It reports the total the API claims and how many pages were actually
 // fetched, so the caller can account for what the walk cost.
 func (c *Client) CertObservations(ctx context.Context, p CertObservationParams, fn func(components.HostObservationRange) error) (total int64, pages int, err error) {

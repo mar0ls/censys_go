@@ -183,3 +183,16 @@ func homeDir() (string, error) {
 	}
 	return "", errors.New("cannot determine the user's home directory")
 }
+
+// Delete removes the stored credentials. A file that is already gone is not an
+// error, so clearing twice is harmless.
+func Delete() error {
+	path, err := Path()
+	if err != nil {
+		return err
+	}
+	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("removing %s: %w", path, err)
+	}
+	return nil
+}

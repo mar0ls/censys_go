@@ -2,7 +2,7 @@
 // dispatch, and the wiring between them and the internal packages.
 //
 // Results go to Env.Out (stdout) and everything else to Env.Msg (stderr), so
-// `censys search -q ... > hits.ndjson` yields a file containing only results.
+// `censys_go search -q ... > hits.ndjson` yields a file containing only results.
 package cli
 
 import (
@@ -11,6 +11,8 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net"
+	"net/url"
 	"os"
 	"sort"
 	"strings"
@@ -21,6 +23,9 @@ import (
 	"github.com/mar0ls/censys_go/internal/config"
 	"github.com/mar0ls/censys_go/internal/render"
 )
+
+// progName is the binary's name as the user types it, for help and hints.
+const progName = "censys_go"
 
 // ErrUsage signals that the command line itself was wrong, so the caller can
 // exit 2 rather than 1.
@@ -76,6 +81,10 @@ type command struct {
 	// register adds the command's own flags; it may be nil.
 	register func(*flag.FlagSet)
 	run      func(context.Context, *session, []string) error
+
+	// local, when set, replaces run for commands that must work before any
+	// credentials exist, such as the one that stores them.
+	local func(Env, *globals, []string) error
 }
 
 // Run parses args and dispatches to a subcommand. With no arguments it starts
@@ -91,7 +100,8 @@ func Run(ctx context.Context, env Env, args []string) error {
 	(&globals{}).register(probeFS)
 
 	name, rest := splitCommand(probeFS, args)
-	if name == "" {
+	explicit := name != ""
+	if !explicit {
 		name = "ui"
 	}
 
@@ -118,17 +128,26 @@ func Run(ctx context.Context, env Env, args []string) error {
 	}
 
 	fs.Usage = func() { printCommandUsage(env, fs, cmd) }
+	if !explicit {
+		// A bare `censys_go --help` asked about the tool, not about the menu it
+		// would otherwise start, so answer with the command list.
+		fs.Usage = func() { printUsage(env, fs, cmds) }
+	}
 	if cmd.register != nil {
 		cmd.register(fs)
 	}
 
 	// Global and command flags are parsed together, on either side of the
-	// command name, so `censys host 1.2.3.4 --format table` works.
+	// command name, so `censys_go host 1.2.3.4 --format table` works.
 	if err := fs.Parse(permute(fs, rest)); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return nil
 		}
 		return fmt.Errorf("%w: %v", ErrUsage, err)
+	}
+
+	if cmd.local != nil {
+		return cmd.local(env, &g, fs.Args())
 	}
 
 	sess, cleanup, err := newSession(env, &g)
@@ -167,9 +186,9 @@ func lookup(cmds []command, name string) *command {
 
 func printUsage(env Env, fs *flag.FlagSet, cmds []command) {
 	w := env.Msg
-	_, _ = fmt.Fprintf(w, "censys %s - search and pivot on Censys data\n\n", env.Version)
-	_, _ = fmt.Fprintf(w, "Usage:\n  censys [flags] <command> [flags] [arguments]\n\n")
-	_, _ = fmt.Fprintf(w, "Running censys with no command starts the interactive menu.\n\nCommands:\n")
+	_, _ = fmt.Fprintf(w, "%s %s - search and pivot on Censys data\n\n", progName, env.Version)
+	_, _ = fmt.Fprintf(w, "Usage:\n  %s [flags] <command> [flags] [arguments]\n\n", progName)
+	_, _ = fmt.Fprintf(w, "Running %s with no command starts the interactive menu.\n\nCommands:\n", progName)
 
 	sorted := append([]command(nil), cmds...)
 	sort.Slice(sorted, func(i, j int) bool { return sorted[i].name < sorted[j].name })
@@ -189,16 +208,18 @@ func printUsage(env Env, fs *flag.FlagSet, cmds []command) {
 }
 
 func printCommandUsage(env Env, fs *flag.FlagSet, cmd *command) {
-	_, _ = fmt.Fprintf(env.Msg, "%s\n\nUsage:\n  censys %s %s\n\nFlags:\n", cmd.summary, cmd.name, cmd.args)
+	_, _ = fmt.Fprintf(env.Msg, "%s\n\nUsage:\n  %s %s %s\n\nFlags:\n", cmd.summary, progName, cmd.name, cmd.args)
 	fs.PrintDefaults()
 }
 
 // CenQL requires the dataset prefix on every field, so each example carries it.
 var examples = []string{
-	`  censys search -q 'host.services.port=9001 and host.services.software.product:"Team Server"' --pages 0 > c2.ndjson`,
-	`  censys host 198.51.100.7 --format table`,
-	`  censys aggregate -q 'host.services.jarm.fingerprint="07d14d16d21d21d"' --field host.location.country`,
-	`  cat suspects.txt | censys host --format ndjson | jq -r 'select(.asn == 64500) | .ip'`,
+	`  censys_go search -q 'host.services.port=9001 and host.services.software.product:"Team Server"' --pages 0 > c2.ndjson`,
+	`  censys_go host 198.51.100.7 --format table`,
+	`  censys_go aggregate -q 'host.services.jarm.fingerprint="07d14d16d21d21d"' --field host.location.country`,
+	`  censys_go enrich 198.51.100.7 --format table`,
+	`  censys_go dns example.test --type A,MX --ranges`,
+	`  cat suspects.txt | censys_go host --format ndjson | jq -r 'select(.asn == 64500) | .ip'`,
 }
 
 // session bundles everything a command needs at run time.
@@ -221,8 +242,8 @@ func newSession(env Env, g *globals) (*session, func(), error) {
 	creds, source, err := config.Resolve(g.orgID, g.token)
 	if err != nil {
 		if errors.Is(err, config.ErrNotConfigured) {
-			return nil, nil, fmt.Errorf("no API token: pass --token, set %s, or run censys with no arguments to configure interactively",
-				config.EnvToken)
+			return nil, nil, fmt.Errorf("no API token: pass --token, set %s, or run %s with no arguments to configure interactively",
+				config.EnvToken, progName)
 		}
 		return nil, nil, err
 	}
@@ -241,6 +262,10 @@ func newSession(env Env, g *globals) (*session, func(), error) {
 		}
 		out = f
 		cleanup = func() { _ = f.Close() }
+	}
+
+	if warn := insecureEndpoint(g.apiURL); warn != "" {
+		_, _ = fmt.Fprintf(msg, "[Warning] %s\n", warn)
 	}
 
 	org := creds.OrgID
@@ -276,4 +301,24 @@ func (s *session) warnf(format string, args ...any) {
 
 func (s *session) okf(format string, args ...any) {
 	_, _ = fmt.Fprintf(s.msg, "[OK] "+format+"\n", args...)
+}
+
+// insecureEndpoint returns a warning when the API URL would send the token
+// over plain HTTP to a machine other than this one, and "" otherwise.
+func insecureEndpoint(raw string) string {
+	if raw == "" {
+		return ""
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "http" {
+		return ""
+	}
+	host := u.Hostname()
+	if host == "localhost" {
+		return ""
+	}
+	if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
+		return ""
+	}
+	return fmt.Sprintf("--api-url %q is not HTTPS: the token would cross the network unencrypted", raw)
 }
