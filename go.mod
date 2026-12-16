@@ -1,9 +1,9 @@
 module github.com/mar0ls/censys_go
 
-go 1.25.0
+go 1.26.10
 
 require (
-	github.com/censys/censys-sdk-go v0.25.5
+	github.com/censys/censys-sdk-go v0.27.9
 	github.com/manifoldco/promptui v0.9.0
 	github.com/schollz/progressbar/v3 v3.19.0
 )
