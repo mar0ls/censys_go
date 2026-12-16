@@ -48,11 +48,11 @@ Package cli implements the command-line surface: global flags, subcommand
 dispatch, and the wiring between them and the internal packages.
 
 Results go to Env.Out (stdout) and everything else to Env.Msg (stderr), so
-`censys search -q ... > hits.ndjson` yields a file containing only results.
+`censys_go search -q ... > hits.ndjson` yields a file containing only results.
 
 Directory: `internal/cli`
 
-Files: `args.go`, `cli.go`, `commands.go`
+Files: `args.go`, `cli.go`, `cmd_account.go`, `cmd_assets.go`, `cmd_collections.go`, `cmd_common.go`, `cmd_completion.go`, `cmd_tags.go`, `cmd_threat.go`, `commands.go`
 
 | Declaration | Description |
 |---|---|
@@ -60,6 +60,7 @@ Files: `args.go`, `cli.go`, `commands.go`
 | `permute()` | permute reorders args so that every flag precedes every positional argument. |
 | `isFlag()` | isFlag reports whether a token looks like a flag rather than an argument. |
 | `consumesNext()` | consumesNext reports whether a flag token takes the following token as its |
+| `progName` | progName is the binary's name as the user types it, for help and hints. |
 | `ErrUsage` | ErrUsage signals that the command line itself was wrong, so the caller can |
 | `Interrupted()` | Interrupted reports whether err is the consequence of ctx being cancelled |
 | `Env` | Env carries the process environment a command runs against. |
@@ -69,12 +70,41 @@ Files: `args.go`, `cli.go`, `commands.go`
 | `examples` | CenQL requires the dataset prefix on every field, so each example carries it. |
 | `session` | session bundles everything a command needs at run time. |
 | `newSession()` | newSession resolves credentials, builds the client, and opens the output |
+| `insecureEndpoint()` | insecureEndpoint returns a warning when the API URL would send the token |
+| `accountCommands()` | accountCommands cover the account itself: who the credentials are, who else |
+| `configShow()` | configShow reports where the credentials resolve from, never the token itself. |
+| `configSet()` | configSet stores credentials. The token is read from stdin rather than a flag |
+| `assetCommands()` | assetCommands are the lookups for single assets and the helpers around them: |
+| `whenText()` | whenText renders an instant for a summary line, with the zero time meaning now. |
+| `runCerts()` | runCerts looks certificates up one at a time for a single fingerprint and in |
+| `runCertPEM()` | runCertPEM prints each certificate as PEM to the result stream. PEM is not a |
+| `runWebProps()` | runWebProps fetches web properties through the batch endpoint. |
+| `collectionCommands()` | collectionCommands manage saved searches ("collections") that Censys keeps |
+| `writeOne()` | writeOne streams a single record. |
+| `parseWindow()` | parseWindow resolves optional --since and --until into zero-able times. |
+| `maxLineBytes` | maxLineBytes bounds one input line. A legacy query or an identifier is short; |
+| `collectLines()` | collectLines gathers input lines from arguments, a file, or stdin, in that |
+| `chunk()` | chunk splits items into slices of at most size. |
+| `sinceUntil()` | sinceUntil resolves --since/--until with a default look-back when --since is |
+| `completionCommand()` | completionCommand prints a shell completion script. It is built from the |
+| `flagNames()` | flagNames lists a command's flags, global ones included, as -x or --xyz. |
+| `tagCommands()` | tagCommands cover tags and comments, the notes an analyst leaves on assets. |
+| `assignTag()` | assignTag attaches a tag to each asset, reporting the ones that failed rather |
+| `finishList()` | finishList closes a list stream and reports its outcome in the standard way. |
+| `threatCommands()` | threatCommands cover the Adversary Investigation module: active threats, |
+| `streamCenseyeResults()` | streamCenseyeResults writes every pivot a finished job found. |
 | `commands()` | commands returns the subcommand table. |
 | `runSearch()` | runSearch streams every page of a query through the session's renderer. |
 | `runHosts()` | runHosts fetches targets through the batch endpoint, which costs one request |
 | `reportPassive()` | reportPassive flags records with no services. Censys answers for almost any |
 | `runHostsOneByOne()` | runHostsOneByOne fetches each target separately. It costs the same in credits |
 | `runCertHosts()` | runCertHosts streams the observation ranges for a certificate. |
+| `writeEvents()` | writeEvents streams timeline events, whether a host's or a web property's, |
+| `timelineWindow()` | timelineWindow resolves the --since/--until pair into a window, defaulting to |
+| `splitList()` | splitList splits a comma-separated flag value, dropping blanks. |
+| `runEnrich()` | runEnrich enriches each target through the credit-free enrichment endpoint. |
+| `runDNS()` | runDNS streams DNS resolution records for a name or an address. |
+| `runServiceHistory()` | runServiceHistory streams the ranges during which services were seen on a host. |
 | `valueOrZero()` | valueOrZero dereferences an optional time, yielding the zero value for nil. |
 | `collectTargets()` | collectTargets gathers targets from arguments, a file, or stdin, in that order. |
 | `parseAtTime()` | parseAtTime accepts an RFC3339 timestamp or a bare date. |
@@ -85,7 +115,7 @@ splitCommand finds the subcommand name in args and returns it along with the
 remaining arguments in their original order.
 
 It walks the tokens the way flag.Parse would, so a flag's value is never
-mistaken for the command: in `censys --format table host 1.2.3.4`, "table" is
+mistaken for the command: in `censys_go --format table host 1.2.3.4`, "table" is
 consumed as the value of --format and "host" is the command. known describes
 the global flags, which are the only ones that may appear before the command.
 
@@ -93,7 +123,7 @@ the global flags, which are the only ones that may appear before the command.
 
 permute reorders args so that every flag precedes every positional argument.
 The standard flag package stops parsing at the first positional, which would
-make `censys host 1.2.3.4 --format csv` silently treat "--format" as a target.
+make `censys_go host 1.2.3.4 --format csv` silently treat "--format" as a target.
 
 Relative order is preserved within each group, and everything after a literal
 "--" is left untouched as positional.
@@ -108,6 +138,10 @@ consumesNext reports whether a flag token takes the following token as its
 value. Boolean flags never do, and neither does a token that already carries
 its value as "-name=value". An unrecognised flag is assumed not to, leaving
 flag.Parse to report it.
+
+### `progName`
+
+progName is the binary's name as the user types it, for help and hints.
 
 ### `ErrUsage`
 
@@ -154,6 +188,115 @@ session bundles everything a command needs at run time.
 newSession resolves credentials, builds the client, and opens the output
 sink. The returned cleanup closes the sink if it is a file.
 
+### `insecureEndpoint()`
+
+insecureEndpoint returns a warning when the API URL would send the token
+over plain HTTP to a machine other than this one, and "" otherwise.
+
+### `accountCommands()`
+
+accountCommands cover the account itself: who the credentials are, who else
+is in the organization, and where the credentials are kept.
+
+### `configShow()`
+
+configShow reports where the credentials resolve from, never the token itself.
+
+### `configSet()`
+
+configSet stores credentials. The token is read from stdin rather than a flag
+so it stays out of the shell history and the process list; the organization is
+not secret and comes from --org.
+
+### `assetCommands()`
+
+assetCommands are the lookups for single assets and the helpers around them:
+certificates, web properties, snapshots and legacy-query conversion.
+
+### `whenText()`
+
+whenText renders an instant for a summary line, with the zero time meaning now.
+
+### `runCerts()`
+
+runCerts looks certificates up one at a time for a single fingerprint and in
+batches otherwise.
+
+### `runCertPEM()`
+
+runCertPEM prints each certificate as PEM to the result stream. PEM is not a
+record, so --format does not apply.
+
+### `runWebProps()`
+
+runWebProps fetches web properties through the batch endpoint.
+
+### `collectionCommands()`
+
+collectionCommands manage saved searches ("collections") that Censys keeps
+up to date, and read what changed in them.
+
+### `writeOne()`
+
+writeOne streams a single record.
+
+### `parseWindow()`
+
+parseWindow resolves optional --since and --until into zero-able times.
+
+### `maxLineBytes`
+
+maxLineBytes bounds one input line. A legacy query or an identifier is short;
+the cap keeps a binary file piped in by mistake from ballooning memory.
+
+### `collectLines()`
+
+collectLines gathers input lines from arguments, a file, or stdin, in that
+order. Blank lines and #-comments are dropped and repeats are removed, with
+first-seen order kept.
+
+### `chunk()`
+
+chunk splits items into slices of at most size.
+
+### `sinceUntil()`
+
+sinceUntil resolves --since/--until with a default look-back when --since is
+unset. An unset --until means "now" and is reported as the zero time.
+
+### `completionCommand()`
+
+completionCommand prints a shell completion script. It is built from the
+command table, so a new command or flag shows up without anyone remembering
+to edit a script.
+
+### `flagNames()`
+
+flagNames lists a command's flags, global ones included, as -x or --xyz.
+
+### `tagCommands()`
+
+tagCommands cover tags and comments, the notes an analyst leaves on assets.
+
+### `assignTag()`
+
+assignTag attaches a tag to each asset, reporting the ones that failed rather
+than stopping at the first.
+
+### `finishList()`
+
+finishList closes a list stream and reports its outcome in the standard way.
+
+### `threatCommands()`
+
+threatCommands cover the Adversary Investigation module: active threats,
+CensEye pivots, value counts and Live Discovery. Per the Censys docs these
+need a Core organization with the module.
+
+### `streamCenseyeResults()`
+
+streamCenseyeResults writes every pivot a finished job found.
+
 ### `commands()`
 
 commands returns the subcommand table.
@@ -184,6 +327,34 @@ caused it, which the batch endpoint cannot do.
 
 runCertHosts streams the observation ranges for a certificate.
 
+### `writeEvents()`
+
+writeEvents streams timeline events, whether a host's or a web property's,
+and reports how many fell in the window.
+
+### `timelineWindow()`
+
+timelineWindow resolves the --since/--until pair into a window, defaulting to
+the 30 days before now.
+
+### `splitList()`
+
+splitList splits a comma-separated flag value, dropping blanks.
+
+### `runEnrich()`
+
+runEnrich enriches each target through the credit-free enrichment endpoint.
+There is no batch form, so it is one request per address; a failure names the
+address that caused it and the run carries on.
+
+### `runDNS()`
+
+runDNS streams DNS resolution records for a name or an address.
+
+### `runServiceHistory()`
+
+runServiceHistory streams the ranges during which services were seen on a host.
+
 ### `valueOrZero()`
 
 valueOrZero dereferences an optional time, yielding the zero value for nil.
@@ -205,13 +376,22 @@ typed accessors this CLI needs, so command code never touches raw envelopes.
 
 Directory: `internal/censysx`
 
-Files: `asset.go`, `batch.go`, `client.go`, `credits.go`, `errors.go`, `model.go`, `pivot.go`, `search.go`
+Files: `account.go`, `asset.go`, `assets.go`, `batch.go`, `client.go`, `collections.go`, `credits.go`, `diff.go`, `dns.go`, `enrich.go`, `errors.go`, `hints.go`, `model.go`, `paginate.go`, `pivot.go`, `scans.go`, `search.go`, `services.go`, `tags.go`, `threat.go`, `webprop.go`
 
 | Declaration | Description |
 |---|---|
+| `ErrNoOrganization` | ErrNoOrganization is returned by calls that act on an organization when the |
+| `Client.OrgDetails()` | OrgDetails returns the organization's name, modules and member counts. |
+| `Client.Members()` | Members walks the organization's members, calling fn for each. It stops early |
 | `Client.Host()` | Host fetches one host. at selects a historical snapshot; nil means current. |
 | `Client.Certificate()` | Certificate fetches one certificate by its SHA-256 fingerprint. |
 | `NormalizeFingerprint()` | NormalizeFingerprint lower-cases and validates a SHA-256 certificate |
+| `maxPEMBytes` | maxPEMBytes bounds a raw certificate read. A real chain is a few kilobytes; |
+| `Client.WebProperty()` | WebProperty fetches one web property, a hostname and port joined by a colon. |
+| `Client.WebProperties()` | WebProperties fetches up to MaxBatchSize web properties in one request. Ones |
+| `Client.Certificates()` | Certificates fetches up to MaxBatchSize certificates in one request, each |
+| `Client.CertificatePEM()` | CertificatePEM returns a certificate in PEM form. |
+| `Client.ConvertQueries()` | ConvertQueries translates legacy Censys Search queries into CenQL. Queries |
 | `MaxBatchSize` | MaxBatchSize is the largest host batch sent in one request. |
 | `Client.HostsBatch()` | HostsBatch fetches up to MaxBatchSize hosts in a single request. Prefer |
 | `Client.HostsEach()` | HostsEach fetches every host in ids, chunked into batches, calling fn for each |
@@ -223,16 +403,47 @@ Files: `asset.go`, `batch.go`, `client.go`, `credits.go`, `errors.go`, `model.go
 | `Client.OrgID()` | OrgID returns the organization the client acts on behalf of. |
 | `Client.SDK()` | SDK exposes the underlying SDK for calls this package does not wrap yet. |
 | `backoff()` | backoff builds the SDK retry policy. retry.BackoffStrategy takes milliseconds. |
+| `var block` | Collection statuses and privacy levels the API accepts. |
+| `CollectionParams` | CollectionParams is the editable part of a collection. Empty fields mean |
+| `Client.Collections()` | Collections walks the organization's collections, newest page first as the |
+| `Client.Collection()` | Collection fetches one collection. |
+| `Client.CreateCollection()` | CreateCollection creates a collection from a CenQL query. Name and query are |
+| `Client.UpdateCollection()` | UpdateCollection changes the fields that are set in p and keeps the rest. |
+| `Client.DeleteCollection()` | DeleteCollection removes a collection. The assets in it are untouched. |
+| `Client.AggregateCollection()` | AggregateCollection buckets a query by field within one collection. |
+| `CollectionEventParams` | CollectionEventParams narrows a collection's event history. |
+| `Client.CollectionEvents()` | CollectionEvents walks the additions, removals and status changes of a |
 | `Balance` | Balance is a credit balance from either the organization or the user wallet, |
 | `Client.Balance()` | Balance returns the credit balance, reading the user wallet when no |
 | `Client.Credits()` | Credits returns the organization's current credit balance. |
 | `Client.CreditUsage()` | CreditUsage returns the daily credit usage report covering the last `days` days. |
 | `NextExpiry()` | NextExpiry returns the soonest credit expiry, or nil if none is scheduled. |
+| `Client.userCreditUsage()` | userCreditUsage reads the usage report for the user wallet. |
+| `const block` | Change kinds reported by DiffHosts. |
+| `HostChange` | HostChange is one difference between two snapshots of a host. |
+| `serviceKey` | serviceKey identifies a service across snapshots. |
+| `DiffHosts()` | DiffHosts compares the services of two host records and lists what appeared, |
+| `Client.HostDiff()` | HostDiff fetches a host at two instants and diffs them. A zero to means now. |
+| `maxDNSPageSize` | maxDNSPageSize is the page cap the DNS endpoints document. |
+| `var block` | Record types the DNS endpoints accept. A name has all six; an address only |
+| `DNSParams` | DNSParams describes one DNS resolution lookup. |
+| `DNSRecord` | DNSRecord is one DNS resolution, flattened across the four response shapes |
+| `IsIPTarget()` | IsIPTarget reports whether target parses as an IP address. |
+| `NormalizeRecordTypes()` | NormalizeRecordTypes upper-cases and validates record types for a target |
+| `dnsQuery` | dnsQuery is the part of a request every one of the four endpoints shares. |
+| `dnsPage` | dnsPage is one decoded page, already flattened. |
+| `Client.DNS()` | DNS walks the resolution records for a name or an address, calling fn for |
+| `nameRecord()` | nameRecord flattens the type-specific answer fields into one printable value: |
+| `EnrichParams` | EnrichParams narrows a host enrichment lookup. |
+| `Client.Enrich()` | Enrich fetches enrichment data for one host. |
 | `StatusOf()` | StatusOf returns the HTTP status carried by err, or 0 if it carries none. |
 | `IsAuth()` | IsAuth reports whether err is a credential problem rather than a transient one. |
 | `IsNotFound()` | IsNotFound reports whether the requested asset is simply absent from Censys. |
 | `problemDocument` | problemDocument is the RFC 9457 shape the API returns on error. |
 | `Explain()` | Explain renders err for a human, unwrapping the SDK's JSON-blob error strings |
+| `Hint()` | Hint returns one line of advice for an error whose cause is usually the |
+| `Describe()` | Describe is Explain plus the Hint, joined on one line, for the final message |
+| `errNoResult` | errNoResult is shared by every call whose envelope came back empty. |
 | `HostRecord` | HostRecord is a flattened view of a host, holding the fields worth putting in |
 | `ServiceRecord` | ServiceRecord is one exposed service, reduced to the fields that identify it |
 | `HostRecord.Ports()` | Ports returns the host's distinct open ports in ascending order. A port can |
@@ -244,11 +455,18 @@ Files: `asset.go`, `batch.go`, `client.go`, `credits.go`, `errors.go`, `model.go
 | `HostRecordsFromHits()` | HostRecordsFromHits flattens search hits, keeping only host results. Certificate |
 | `IPsFromHits()` | IPsFromHits returns the distinct IPs in a set of search hits, in result order. |
 | `distinct()` | distinct collects the non-empty strings produced by push, dropping duplicates |
+| `SoftwareLabel()` | SoftwareLabel renders an Attribute as "vendor product version" for display. |
+| `walk()` | walk drives a token-paginated list call. fetch returns one page of items and |
 | `maxObservationPageSize` | maxObservationPageSize is the cap the observations endpoint documents. |
 | `ObservationCreditsPerPage` | ObservationCreditsPerPage is what the observations endpoint costs. It is an |
 | `CertObservationParams` | CertObservationParams narrows a certificate-observation lookup. |
 | `Client.CertObservations()` | CertObservations reports every host seen serving a given certificate, as |
 | `Client.Timeline()` | Timeline returns a host's service and certificate change history between two |
+| `RescanCredits` | RescanCredits is what a Live Rescan costs, per the endpoint's documentation. |
+| `RescanTarget` | RescanTarget identifies what to rescan: a service at an address, or a web |
+| `ParseRescanTarget()` | ParseRescanTarget splits "host:port" or "[v6]:port" and fills the transport |
+| `Client.Rescan()` | Rescan starts a Live Rescan and returns the tracked scan, whose ID can be |
+| `Client.ScanStatus()` | ScanStatus fetches a tracked scan by ID. The endpoint costs no credits. |
 | `DefaultSearchFields` | DefaultSearchFields is the field set requested from Search. Keeping it tight |
 | `SearchParams` | SearchParams describes one search request. |
 | `SearchPage` | SearchPage is one page of results. |
@@ -256,6 +474,52 @@ Files: `asset.go`, `batch.go`, `client.go`, `credits.go`, `errors.go`, `model.go
 | `Client.Search()` | Search fetches a single page of results, starting from pageToken (empty for |
 | `Client.SearchEach()` | SearchEach walks result pages, calling fn for each one. It stops after |
 | `Client.Aggregate()` | Aggregate buckets a query by field, for quick distribution analysis. |
+| `maxServiceHistoryPageSize` | maxServiceHistoryPageSize is the page cap the service-history endpoint documents. |
+| `ServiceHistoryParams` | ServiceHistoryParams narrows a service-history lookup. |
+| `Client.ServiceHistory()` | ServiceHistory reports the time ranges during which services were observed on |
+| `TagFilter` | TagFilter narrows a tag listing. Empty fields match anything. |
+| `TagParams` | TagParams is the editable part of a tag. |
+| `Client.Tags()` | Tags lists the organization's tags. |
+| `Client.Tag()` | Tag fetches one tag. |
+| `Client.CreateTag()` | CreateTag creates a tag. Privacy defaults to private. |
+| `Client.UpdateTag()` | UpdateTag changes the fields that are set in p. Unlike a collection, the tag |
+| `Client.DeleteTag()` | DeleteTag removes a tag and its assignments. |
+| `Client.AssignTag()` | AssignTag attaches a tag to one asset: a host IP, a certificate fingerprint |
+| `Client.UnassignTag()` | UnassignTag removes one assignment from a tag. |
+| `Client.TagAssignments()` | TagAssignments lists what a tag is attached to, optionally for one asset. |
+| `Client.BulkAssignTag()` | BulkAssignTag starts an operation that tags every asset matching a CenQL |
+| `Client.TagOperation()` | TagOperation fetches the state of a background tag operation. |
+| `Client.Comments()` | Comments lists comments, optionally for one asset, oldest first. |
+| `Client.AddComment()` | AddComment attaches a comment to an asset. |
+| `Client.UpdateComment()` | UpdateComment replaces a comment's text. |
+| `Client.DeleteComment()` | DeleteComment removes a comment. |
+| `Client.Threats()` | Threats lists the active threats Censys has observed, optionally narrowed by a |
+| `maxCountPairs` | maxCountPairs is the documented cap on field-value pairs in one condition. |
+| `ParseFieldValue()` | ParseFieldValue splits "field=value" on the first "=", so a value may itself |
+| `Client.ValueCounts()` | ValueCounts counts the web assets matching each condition, a condition being a |
+| `censeyeTarget()` | censeyeTarget works out which kind of asset an identifier names: an IP address |
+| `Client.CenseyeStart()` | CenseyeStart starts a CensEye pivot analysis of one asset. The job runs in the |
+| `Client.CenseyeJob()` | CenseyeJob fetches the state of a CensEye job. |
+| `ErrJobFailed` | ErrJobFailed is returned by CenseyeWait when the job ended in failure. |
+| `Client.CenseyeWait()` | CenseyeWait polls a job until it leaves the started state, checking every |
+| `Client.CenseyeResults()` | CenseyeResults walks the pivots a finished job found, each a set of |
+| `Client.CenseyeJobs()` | CenseyeJobs lists CensEye jobs, optionally only those for one asset. |
+| `Client.Discover()` | Discover starts a Live Discovery scan, which looks for a service not yet |
+| `Client.WebPropertyTimeline()` | WebPropertyTimeline returns the event history of a web property, which is a |
+
+### `ErrNoOrganization`
+
+ErrNoOrganization is returned by calls that act on an organization when the
+client has none configured.
+
+### `Client.OrgDetails()`
+
+OrgDetails returns the organization's name, modules and member counts.
+
+### `Client.Members()`
+
+Members walks the organization's members, calling fn for each. It stops early
+if fn returns an error, and returns how many pages it fetched.
 
 ### `Client.Host()`
 
@@ -269,6 +533,36 @@ Certificate fetches one certificate by its SHA-256 fingerprint.
 
 NormalizeFingerprint lower-cases and validates a SHA-256 certificate
 fingerprint, rejecting anything that is not 64 hex characters.
+
+### `maxPEMBytes`
+
+maxPEMBytes bounds a raw certificate read. A real chain is a few kilobytes;
+the cap stops a misbehaving server from filling memory.
+
+### `Client.WebProperty()`
+
+WebProperty fetches one web property, a hostname and port joined by a colon.
+at selects a historical snapshot; nil means current.
+
+### `Client.WebProperties()`
+
+WebProperties fetches up to MaxBatchSize web properties in one request. Ones
+Censys has no record of are absent from the answer.
+
+### `Client.Certificates()`
+
+Certificates fetches up to MaxBatchSize certificates in one request, each
+named by its SHA-256 fingerprint. Unknown ones are absent from the answer.
+
+### `Client.CertificatePEM()`
+
+CertificatePEM returns a certificate in PEM form.
+
+### `Client.ConvertQueries()`
+
+ConvertQueries translates legacy Censys Search queries into CenQL. Queries
+that cannot be converted come back with Errors set rather than failing the
+call, so a file of queries converts as far as it can.
 
 ### `MaxBatchSize`
 
@@ -325,6 +619,52 @@ SDK exposes the underlying SDK for calls this package does not wrap yet.
 
 backoff builds the SDK retry policy. retry.BackoffStrategy takes milliseconds.
 
+### `var block`
+
+Collection statuses and privacy levels the API accepts.
+
+### `CollectionParams`
+
+CollectionParams is the editable part of a collection. Empty fields mean
+"leave as is" when updating and "use the default" when creating.
+
+### `Client.Collections()`
+
+Collections walks the organization's collections, newest page first as the
+API returns them, optionally filtered by status.
+
+### `Client.Collection()`
+
+Collection fetches one collection.
+
+### `Client.CreateCollection()`
+
+CreateCollection creates a collection from a CenQL query. Name and query are
+required; privacy defaults to private.
+
+### `Client.UpdateCollection()`
+
+UpdateCollection changes the fields that are set in p and keeps the rest.
+The API replaces a collection wholesale, so this reads the current one first
+and sends it back with the edits applied.
+
+### `Client.DeleteCollection()`
+
+DeleteCollection removes a collection. The assets in it are untouched.
+
+### `Client.AggregateCollection()`
+
+AggregateCollection buckets a query by field within one collection.
+
+### `CollectionEventParams`
+
+CollectionEventParams narrows a collection's event history.
+
+### `Client.CollectionEvents()`
+
+CollectionEvents walks the additions, removals and status changes of a
+collection. The endpoint costs no credits.
+
 ### `Balance`
 
 Balance is a credit balance from either the organization or the user wallet,
@@ -349,6 +689,97 @@ CreditUsage returns the daily credit usage report covering the last `days` days.
 
 NextExpiry returns the soonest credit expiry, or nil if none is scheduled.
 
+### `Client.userCreditUsage()`
+
+userCreditUsage reads the usage report for the user wallet.
+
+### `const block`
+
+Change kinds reported by DiffHosts.
+
+### `HostChange`
+
+HostChange is one difference between two snapshots of a host.
+
+### `serviceKey`
+
+serviceKey identifies a service across snapshots.
+
+### `DiffHosts()`
+
+DiffHosts compares the services of two host records and lists what appeared,
+disappeared or changed. Services are matched on port and transport; for those
+present in both it compares protocol, software, certificate and JARM.
+
+The result is ordered by port, then transport, then kind, so two runs over the
+same data print the same thing.
+
+### `Client.HostDiff()`
+
+HostDiff fetches a host at two instants and diffs them. A zero to means now.
+
+### `maxDNSPageSize`
+
+maxDNSPageSize is the page cap the DNS endpoints document.
+
+### `var block`
+
+Record types the DNS endpoints accept. A name has all six; an address only
+has forward records pointing at it.
+
+### `DNSParams`
+
+DNSParams describes one DNS resolution lookup.
+
+### `DNSRecord`
+
+DNSRecord is one DNS resolution, flattened across the four response shapes
+the API uses (name or address, folded or ranged).
+
+### `IsIPTarget()`
+
+IsIPTarget reports whether target parses as an IP address.
+
+### `NormalizeRecordTypes()`
+
+NormalizeRecordTypes upper-cases and validates record types for a target
+kind, returning them de-duplicated in input order.
+
+### `dnsQuery`
+
+dnsQuery is the part of a request every one of the four endpoints shares.
+
+### `dnsPage`
+
+dnsPage is one decoded page, already flattened.
+
+### `Client.DNS()`
+
+DNS walks the resolution records for a name or an address, calling fn for
+each. It returns the total the API reports and how many pages were fetched.
+
+These endpoints are only available to Censys Search and Core organizations.
+
+### `nameRecord()`
+
+nameRecord flattens the type-specific answer fields into one printable value:
+the address for A and AAAA, the exchange for MX, the server for NS, "mname
+rname" for SOA and the text for TXT.
+
+### `EnrichParams`
+
+EnrichParams narrows a host enrichment lookup.
+
+### `Client.Enrich()`
+
+Enrich fetches enrichment data for one host.
+
+The enrichment endpoint is built for high-volume SIEM and SOAR lookups and is
+documented as not consuming standard credits; Core organizations are capped
+at 20,000 calls a day. That makes it the cheap way to put location, ASN,
+labels and reputation next to an address, where Host returns the full record
+for one credit.
+
 ### `StatusOf()`
 
 StatusOf returns the HTTP status carried by err, or 0 if it carries none.
@@ -369,6 +800,27 @@ problemDocument is the RFC 9457 shape the API returns on error.
 
 Explain renders err for a human, unwrapping the SDK's JSON-blob error strings
 into something that fits on one line.
+
+### `Hint()`
+
+Hint returns one line of advice for an error whose cause is usually the
+account rather than the request, or "" when there is nothing useful to add.
+
+The wording follows Censys's own "get started" reference: Free accounts have
+no organization and reach only host, web property and certificate lookups;
+Starter adds the other Global Data and Collections endpoints except Live
+Rescan; Search and Core add everything; Adversary Investigation needs Core
+plus its module. Concurrency is capped per organization and requests per
+second per client IP.
+
+### `Describe()`
+
+Describe is Explain plus the Hint, joined on one line, for the final message
+a user sees.
+
+### `errNoResult`
+
+errNoResult is shared by every call whose envelope came back empty.
 
 ### `HostRecord`
 
@@ -427,6 +879,17 @@ IPsFromHits returns the distinct IPs in a set of search hits, in result order.
 distinct collects the non-empty strings produced by push, dropping duplicates
 and preserving first-seen order.
 
+### `SoftwareLabel()`
+
+SoftwareLabel renders an Attribute as "vendor product version" for display.
+
+### `walk()`
+
+walk drives a token-paginated list call. fetch returns one page of items and
+the next page token (nil or empty when there is no more); walk feeds each item
+to fn, stops on the first error, honours cancellation between pages, and
+returns how many pages it fetched. maxPages of 0 means every page.
+
 ### `maxObservationPageSize`
 
 maxObservationPageSize is the cap the observations endpoint documents.
@@ -450,6 +913,7 @@ This is the pivot that turns a single sample into a campaign: take the
 certificate off one panel and the endpoint returns the rest of the fleet,
 including hosts that have since gone dark and so no longer appear in a live
 search.
+
 It reports the total the API claims and how many pages were actually
 fetched, so the caller can account for what the walk cost.
 
@@ -462,6 +926,31 @@ The API names its window fields from the operator's point of view rather than
 chronologically: StartTime is the end of the window nearest to now and
 EndTime the one furthest away. This wrapper takes the range the ordinary way
 round and swaps it.
+
+### `RescanCredits`
+
+RescanCredits is what a Live Rescan costs, per the endpoint's documentation.
+It is Enterprise-only, so callers surface the cost before starting one.
+
+### `RescanTarget`
+
+RescanTarget identifies what to rescan: a service at an address, or a web
+origin at a hostname.
+
+### `ParseRescanTarget()`
+
+ParseRescanTarget splits "host:port" or "[v6]:port" and fills the transport
+default. Whether the host is an address or a name decides which kind of
+target the API receives.
+
+### `Client.Rescan()`
+
+Rescan starts a Live Rescan and returns the tracked scan, whose ID can be
+passed to ScanStatus. The scan runs for several minutes.
+
+### `Client.ScanStatus()`
+
+ScanStatus fetches a tracked scan by ID. The endpoint costs no credits.
 
 ### `DefaultSearchFields`
 
@@ -503,6 +992,158 @@ whole, so cancelling it stops the iteration between pages.
 
 Aggregate buckets a query by field, for quick distribution analysis.
 
+### `maxServiceHistoryPageSize`
+
+maxServiceHistoryPageSize is the page cap the service-history endpoint documents.
+
+### `ServiceHistoryParams`
+
+ServiceHistoryParams narrows a service-history lookup.
+
+### `Client.ServiceHistory()`
+
+ServiceHistory reports the time ranges during which services were observed on
+a host. Where Timeline lists individual change events, this answers "was port
+8443 open on this address during the incident window".
+
+### `TagFilter`
+
+TagFilter narrows a tag listing. Empty fields match anything.
+
+### `TagParams`
+
+TagParams is the editable part of a tag.
+
+### `Client.Tags()`
+
+Tags lists the organization's tags.
+
+### `Client.Tag()`
+
+Tag fetches one tag.
+
+### `Client.CreateTag()`
+
+CreateTag creates a tag. Privacy defaults to private.
+
+### `Client.UpdateTag()`
+
+UpdateTag changes the fields that are set in p. Unlike a collection, the tag
+API takes a partial update, so nothing is read first.
+
+### `Client.DeleteTag()`
+
+DeleteTag removes a tag and its assignments.
+
+### `Client.AssignTag()`
+
+AssignTag attaches a tag to one asset: a host IP, a certificate fingerprint
+or a hostname:port.
+
+### `Client.UnassignTag()`
+
+UnassignTag removes one assignment from a tag.
+
+### `Client.TagAssignments()`
+
+TagAssignments lists what a tag is attached to, optionally for one asset.
+
+### `Client.BulkAssignTag()`
+
+BulkAssignTag starts an operation that tags every asset matching a CenQL
+query, up to maxAssets (0 lets the API choose). It runs in the background;
+follow it with TagOperation.
+
+### `Client.TagOperation()`
+
+TagOperation fetches the state of a background tag operation.
+
+### `Client.Comments()`
+
+Comments lists comments, optionally for one asset, oldest first.
+
+### `Client.AddComment()`
+
+AddComment attaches a comment to an asset.
+
+### `Client.UpdateComment()`
+
+UpdateComment replaces a comment's text.
+
+### `Client.DeleteComment()`
+
+DeleteComment removes a comment.
+
+### `Client.Threats()`
+
+Threats lists the active threats Censys has observed, optionally narrowed by a
+CenQL query. It needs the Adversary Investigation module.
+
+### `maxCountPairs`
+
+maxCountPairs is the documented cap on field-value pairs in one condition.
+
+### `ParseFieldValue()`
+
+ParseFieldValue splits "field=value" on the first "=", so a value may itself
+contain one.
+
+### `Client.ValueCounts()`
+
+ValueCounts counts the web assets matching each condition, a condition being a
+set of field-value pairs that must all hold on the same nested object. The
+answer is one count per condition, in order. It is the CensEye pivot with the
+fields chosen by the caller.
+
+### `censeyeTarget()`
+
+censeyeTarget works out which kind of asset an identifier names: an IP address
+is a host, a 64-character hex string a certificate, and hostname:port a web
+property.
+
+### `Client.CenseyeStart()`
+
+CenseyeStart starts a CensEye pivot analysis of one asset. The job runs in the
+background; follow it with CenseyeJob or CenseyeWait.
+
+### `Client.CenseyeJob()`
+
+CenseyeJob fetches the state of a CensEye job.
+
+### `ErrJobFailed`
+
+ErrJobFailed is returned by CenseyeWait when the job ended in failure.
+
+### `Client.CenseyeWait()`
+
+CenseyeWait polls a job until it leaves the started state, checking every
+interval, and gives up after timeout. A failed job is reported as ErrJobFailed
+carrying the API's message.
+
+### `Client.CenseyeResults()`
+
+CenseyeResults walks the pivots a finished job found, each a set of
+field-value pairs with the number of assets sharing them.
+
+### `Client.CenseyeJobs()`
+
+CenseyeJobs lists CensEye jobs, optionally only those for one asset.
+
+### `Client.Discover()`
+
+Discover starts a Live Discovery scan, which looks for a service not yet
+observed at an address and port, or a web origin at a hostname and port. The
+scan runs for several minutes; follow it with ScanStatus.
+
+### `Client.WebPropertyTimeline()`
+
+WebPropertyTimeline returns the event history of a web property, which is a
+hostname and port joined with a colon such as "example.com:443".
+
+As with Timeline, the API names its window ends from the operator's point of
+view (StartTime is the end nearest to now), so this takes the range the
+ordinary way round and swaps it.
+
 ---
 
 ## Package `config`
@@ -529,6 +1170,7 @@ Files: `config.go`
 | `FromEnv()` | FromEnv reads credentials from the environment. Unset variables yield empty |
 | `Resolve()` | Resolve assembles credentials from flags, the environment, and the config |
 | `homeDir()` | homeDir resolves the user's home directory, falling back to the conventional |
+| `Delete()` | Delete removes the stored credentials. A file that is already gone is not an |
 
 ### `Dir`
 
@@ -606,6 +1248,11 @@ of every CI runner and container that sets CENSYS_TOKEN.
 homeDir resolves the user's home directory, falling back to the conventional
 environment variables for setups where os.UserHomeDir fails (some CI images).
 
+### `Delete()`
+
+Delete removes the stored credentials. A file that is already gone is not an
+error, so clearing twice is harmless.
+
 ---
 
 ## Package `render`
@@ -628,6 +1275,30 @@ Files: `records.go`, `render.go`
 | `Bucket()` | Bucket renders one aggregation bucket, carrying the aggregated field name so |
 | `balanceColumns` | balanceColumns is the column order for a credit balance row. |
 | `BalanceRow()` | BalanceRow renders a credit balance, optionally with the usage figures that |
+| `enrichColumns` | enrichColumns is the column order for host enrichment rows. |
+| `Enrichment()` | Enrichment renders one host enrichment. The table carries what a SOC analyst |
+| `maxTabularEnrichItems` | maxTabularEnrichItems caps the services and labels columns for the same |
+| `dnsColumns` | dnsColumns is the column order for DNS resolution rows. |
+| `DNS()` | DNS renders one DNS resolution record. |
+| `ServiceRange()` | ServiceRange renders one service-history range. |
+| `Scan()` | Scan renders a tracked scan: its ID, whether it finished, and the latest task. |
+| `webPropertyColumns` | webPropertyColumns is the column order for web property rows. |
+| `WebProperty()` | WebProperty renders one web property. |
+| `Conversion()` | Conversion renders the result of translating one legacy query. |
+| `HostChange()` | HostChange renders one difference between two host snapshots. |
+| `Member()` | Member renders one organization member. |
+| `Account()` | Account renders who the credentials belong to: the organization, if any, and |
+| `Collection()` | Collection renders one collection. |
+| `CollectionEvent()` | CollectionEvent renders one collection event, either an asset added or |
+| `Tag()` | Tag renders one tag. |
+| `TagAssignment()` | TagAssignment renders one tag attached to one asset. |
+| `TagOperation()` | TagOperation renders a background bulk-tagging operation and how far along it is. |
+| `Comment()` | Comment renders one comment. |
+| `Threat()` | Threat renders one active threat. |
+| `CenseyeJob()` | CenseyeJob renders the state of a CensEye pivot analysis. |
+| `pairsText()` | pairsText renders field-value pairs as "field=value; field=value". |
+| `CenseyeResult()` | CenseyeResult renders one pivot: the shared field-value pairs and how many |
+| `ValueCount()` | ValueCount renders the count for one condition of a value-counts request. |
 | `Format` | Format selects an output encoding. |
 | `Formats` | Formats lists every supported format, for flag help and validation. |
 | `ParseFormat()` | ParseFormat validates a format name. |
@@ -678,6 +1349,108 @@ balanceColumns is the column order for a credit balance row.
 BalanceRow renders a credit balance, optionally with the usage figures that
 only an organization wallet reports. Columns make the balance trackable from
 a scheduled job appending to a CSV.
+
+### `enrichColumns`
+
+enrichColumns is the column order for host enrichment rows.
+
+### `Enrichment()`
+
+Enrichment renders one host enrichment. The table carries what a SOC analyst
+wants next to an address; the JSON formats keep the whole record.
+
+### `maxTabularEnrichItems`
+
+maxTabularEnrichItems caps the services and labels columns for the same
+reason maxTabularDNSNames caps the dns column.
+
+### `dnsColumns`
+
+dnsColumns is the column order for DNS resolution rows.
+
+### `DNS()`
+
+DNS renders one DNS resolution record.
+
+### `ServiceRange()`
+
+ServiceRange renders one service-history range.
+
+### `Scan()`
+
+Scan renders a tracked scan: its ID, whether it finished, and the latest task.
+
+### `webPropertyColumns`
+
+webPropertyColumns is the column order for web property rows.
+
+### `WebProperty()`
+
+WebProperty renders one web property.
+
+### `Conversion()`
+
+Conversion renders the result of translating one legacy query.
+
+### `HostChange()`
+
+HostChange renders one difference between two host snapshots.
+
+### `Member()`
+
+Member renders one organization member.
+
+### `Account()`
+
+Account renders who the credentials belong to: the organization, if any, and
+the credit balance. Either part may be missing, since a Free token has no
+organization and a restricted token may not be allowed to read it.
+
+### `Collection()`
+
+Collection renders one collection.
+
+### `CollectionEvent()`
+
+CollectionEvent renders one collection event, either an asset added or
+removed or a change of status.
+
+### `Tag()`
+
+Tag renders one tag.
+
+### `TagAssignment()`
+
+TagAssignment renders one tag attached to one asset.
+
+### `TagOperation()`
+
+TagOperation renders a background bulk-tagging operation and how far along it is.
+
+### `Comment()`
+
+Comment renders one comment.
+
+### `Threat()`
+
+Threat renders one active threat.
+
+### `CenseyeJob()`
+
+CenseyeJob renders the state of a CensEye pivot analysis.
+
+### `pairsText()`
+
+pairsText renders field-value pairs as "field=value; field=value".
+
+### `CenseyeResult()`
+
+CenseyeResult renders one pivot: the shared field-value pairs and how many
+assets carry them. The smaller the count, the better the pivot.
+
+### `ValueCount()`
+
+ValueCount renders the count for one condition of a value-counts request.
 
 ### `Format`
 
@@ -816,7 +1589,7 @@ Package ui implements the interactive menu.
 
 Prompts, progress and status messages go to the message writer (stderr);
 results go to the output writer (stdout). Keeping them apart is what lets
-`censys > hits.ndjson` produce a clean file while the operator still sees
+`censys_go > hits.ndjson` produce a clean file while the operator still sees
 what is happening.
 
 Directory: `internal/ui`
@@ -830,8 +1603,13 @@ Files: `actions.go`, `ui.go`
 | `exampleQueries` | exampleQueries are shown before the query prompt as a reminder of CenQL syntax. |
 | `UI.offerPivots()` | offerPivots turns a result set into the next query. Extracting IPs, certificate |
 | `UI.pivotQuery()` | pivotQuery lets the operator pick one fingerprint and runs the matching query. |
+| `UI.runPivot()` | runPivot searches for every host presenting the same value of field. |
+| `UI.bulkTargets()` | bulkTargets collects targets either typed at the prompt (idx 0) or from a |
 | `UI.bulkFetch()` | bulkFetch retrieves hosts through the batch endpoint, showing a progress bar |
 | `UI.certHosts()` | certHosts pivots from a certificate to every host observed serving it. |
+| `UI.enrich()` | enrich shows what the credit-free enrichment endpoint knows about an address. |
+| `UI.serviceHistory()` | serviceHistory lists when a host's services were open over a recent window. |
+| `UI.dns()` | dns shows the first page of DNS records for a name or an address. |
 | `UI.timeline()` | timeline shows how a host's exposed services changed over a window. |
 | `credentialPath()` | credentialPath renders the config path for prompts, degrading to the bare |
 | `const block` | Status prefixes, kept for continuity with the previous console output. |
@@ -871,6 +1649,15 @@ infrastructure, so the tool offers the follow-up directly.
 
 pivotQuery lets the operator pick one fingerprint and runs the matching query.
 
+### `UI.runPivot()`
+
+runPivot searches for every host presenting the same value of field.
+
+### `UI.bulkTargets()`
+
+bulkTargets collects targets either typed at the prompt (idx 0) or from a
+file (anything else).
+
 ### `UI.bulkFetch()`
 
 bulkFetch retrieves hosts through the batch endpoint, showing a progress bar
@@ -880,6 +1667,18 @@ credit whether or not Censys has a record for it.
 ### `UI.certHosts()`
 
 certHosts pivots from a certificate to every host observed serving it.
+
+### `UI.enrich()`
+
+enrich shows what the credit-free enrichment endpoint knows about an address.
+
+### `UI.serviceHistory()`
+
+serviceHistory lists when a host's services were open over a recent window.
+
+### `UI.dns()`
+
+dns shows the first page of DNS records for a name or an address.
 
 ### `UI.timeline()`
 

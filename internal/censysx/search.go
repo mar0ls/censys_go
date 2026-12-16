@@ -45,6 +45,9 @@ type SearchParams struct {
 
 	// PageSize overrides the client default.
 	PageSize int
+
+	// Collection, when set, limits the search to one collection's assets.
+	Collection string
 }
 
 // SearchPage is one page of results.
@@ -78,14 +81,25 @@ func (c *Client) Search(ctx context.Context, p SearchParams, pageToken string) (
 		body.PageToken = censys.Pointer(pageToken)
 	}
 
-	resp, err := c.sdk.GlobalData.Search(ctx, operations.V3GlobaldataSearchQueryRequest{
-		SearchQueryInputBody: body,
-	})
-	if err != nil {
-		return nil, fmt.Errorf("search: %w", err)
+	var result *components.SearchQueryResponse
+	if p.Collection != "" {
+		resp, err := c.sdk.Collections.Search(ctx, operations.V3CollectionsSearchQueryRequest{
+			CollectionUID:        p.Collection,
+			SearchQueryInputBody: body,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("search in collection %s: %w", p.Collection, err)
+		}
+		result = resp.GetResponseEnvelopeSearchQueryResponse().GetResult()
+	} else {
+		resp, err := c.sdk.GlobalData.Search(ctx, operations.V3GlobaldataSearchQueryRequest{
+			SearchQueryInputBody: body,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("search: %w", err)
+		}
+		result = resp.GetResponseEnvelopeSearchQueryResponse().GetResult()
 	}
-
-	result := resp.GetResponseEnvelopeSearchQueryResponse().GetResult()
 	if result == nil {
 		return nil, errors.New("search: response carried no result")
 	}

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/csv"
 	"encoding/json"
+	"errors"
 	"reflect"
 	"strings"
 	"testing"
@@ -288,5 +289,33 @@ func TestParseFormat(t *testing.T) {
 	}
 	if _, err := ParseFormat("yaml"); err == nil {
 		t.Error("ParseFormat(yaml) succeeded, want an error")
+	}
+}
+
+// brokenWriter fails every write, as a closed pipe or a full disk would.
+type brokenWriter struct{}
+
+func (brokenWriter) Write([]byte) (int, error) { return 0, errBroken }
+
+var errBroken = errors.New("disk full")
+
+func TestAWriteFailureSurfacesInEveryFormat(t *testing.T) {
+	for _, format := range Formats {
+		t.Run(string(format), func(t *testing.T) {
+			s := NewStream(brokenWriter{}, format)
+			// Large enough to overflow the csv and tabwriter buffers, so the
+			// failure is reported even by formats that buffer.
+			big := strings.Repeat("x", 8192)
+			rec := Record{Columns: []string{"a", "b"}, Values: []string{big, big}, Doc: map[string]any{"a": big}}
+			for i := 0; i < 4; i++ {
+				_ = s.Record(rec)
+			}
+			if err := s.Close(); !errors.Is(err, errBroken) {
+				t.Errorf("Close = %v, want the write error", err)
+			}
+			if err := s.Record(rec); err == nil {
+				t.Error("a stream that has failed must keep refusing records")
+			}
+		})
 	}
 }

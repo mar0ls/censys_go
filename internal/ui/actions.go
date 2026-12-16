@@ -185,15 +185,19 @@ func (u *UI) pivotQuery(ctx context.Context, field string, values []string) erro
 	if err != nil {
 		return nil
 	}
+	return u.runPivot(ctx, field, values[idx])
+}
 
+// runPivot searches for every host presenting the same value of field.
+func (u *UI) runPivot(ctx context.Context, field, value string) error {
 	// "=" rather than ":": a fingerprint has to match exactly, and ":" is a
 	// case-insensitive tokenized match that would pull in unrelated hosts.
-	query := fmt.Sprintf("%s=%q", field, values[idx])
+	query := fmt.Sprintf("%s=%q", field, value)
 	u.infof("Running: %s", query)
 
 	stream := u.stream()
 	count := 0
-	err = u.client.SearchEach(ctx, censysx.SearchParams{Query: query}, 1, func(page censysx.SearchPage) error {
+	err := u.client.SearchEach(ctx, censysx.SearchParams{Query: query}, 1, func(page censysx.SearchPage) error {
 		for _, rec := range censysx.HostRecordsFromHits(page.Hits) {
 			count++
 			if err := stream.Host(rec); err != nil {
@@ -241,27 +245,9 @@ func (u *UI) bulk(ctx context.Context) error {
 		return nil
 	}
 
-	var (
-		targets []string
-		errs    []error
-	)
-	if idx == 0 {
-		u.infof("Enter IP addresses or CIDR prefixes, one per line; blank line to finish:")
-		var entries []string
-		for {
-			line, readErr := u.ask("")
-			if readErr != nil || line == "" {
-				break
-			}
-			entries = append(entries, line)
-		}
-		targets, errs = hunt.ParseTargets(entries)
-	} else {
-		path, askErr := u.askDefault("Path to file", "ips.txt")
-		if askErr != nil {
-			return askErr
-		}
-		targets, errs = hunt.ReadTargetsFile(path)
+	targets, errs, err := u.bulkTargets(idx)
+	if err != nil {
+		return err
 	}
 
 	for _, e := range errs {
@@ -272,6 +258,31 @@ func (u *UI) bulk(ctx context.Context) error {
 	}
 
 	return u.bulkFetch(ctx, targets)
+}
+
+// bulkTargets collects targets either typed at the prompt (idx 0) or from a
+// file (anything else).
+func (u *UI) bulkTargets(idx int) ([]string, []error, error) {
+	if idx != 0 {
+		path, err := u.askDefault("Path to file", "ips.txt")
+		if err != nil {
+			return nil, nil, err
+		}
+		targets, errs := hunt.ReadTargetsFile(path)
+		return targets, errs, nil
+	}
+
+	u.infof("Enter IP addresses or CIDR prefixes, one per line; blank line to finish:")
+	var entries []string
+	for {
+		line, err := u.ask("")
+		if err != nil || line == "" {
+			break
+		}
+		entries = append(entries, line)
+	}
+	targets, errs := hunt.ParseTargets(entries)
+	return targets, errs, nil
 }
 
 // bulkFetch retrieves hosts through the batch endpoint, showing a progress bar
@@ -373,6 +384,75 @@ func (u *UI) certHosts(ctx context.Context) error {
 		sort.Strings(ips)
 		return u.bulkFetch(ctx, ips)
 	}
+	return nil
+}
+
+// enrich shows what the credit-free enrichment endpoint knows about an address.
+func (u *UI) enrich(ctx context.Context) error {
+	ip, err := u.askRequired("IP address: ")
+	if err != nil {
+		return err
+	}
+
+	enriched, err := u.client.Enrich(ctx, censysx.EnrichParams{IP: ip})
+	if err != nil {
+		return err
+	}
+
+	stream := u.stream()
+	if err := stream.Record(render.Enrichment(ip, enriched)); err != nil {
+		_ = stream.Close()
+		return err
+	}
+	return stream.Close()
+}
+
+// serviceHistory lists when a host's services were open over a recent window.
+func (u *UI) serviceHistory(ctx context.Context) error {
+	host, err := u.askRequired("IP address: ")
+	if err != nil {
+		return err
+	}
+	window, err := u.askInt("Look back how many days", 30)
+	if err != nil {
+		return err
+	}
+
+	stream := u.stream()
+	_, err = u.client.ServiceHistory(ctx, censysx.ServiceHistoryParams{
+		Host:  host,
+		Start: time.Now().AddDate(0, 0, -window),
+	}, func(r components.ServiceOnHostRange) error {
+		return stream.Record(render.ServiceRange(r))
+	})
+	if closeErr := stream.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		return err
+	}
+	u.okf("%d service ranges in the last %d days", stream.Count(), window)
+	return nil
+}
+
+// dns shows the first page of DNS records for a name or an address.
+func (u *UI) dns(ctx context.Context) error {
+	target, err := u.askRequired("Domain name or IP address: ")
+	if err != nil {
+		return err
+	}
+
+	stream := u.stream()
+	total, _, err := u.client.DNS(ctx, censysx.DNSParams{Target: target, MaxPages: 1}, func(r censysx.DNSRecord) error {
+		return stream.Record(render.DNS(r))
+	})
+	if closeErr := stream.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		return err
+	}
+	u.okf("%d records shown (%d reported); use `censys_go dns` for every page", stream.Count(), total)
 	return nil
 }
 

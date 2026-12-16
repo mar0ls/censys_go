@@ -47,6 +47,18 @@ func stubAPI(t *testing.T, routes map[string]any) (string, *[]string) {
 
 func mediaTypeFor(path string) string {
 	switch {
+	case strings.HasSuffix(path, "/observations/services"):
+		return "application/json"
+	case strings.HasPrefix(path, "/v3/global/asset/enrichment/host"):
+		return "application/vnd.censys.api.v3.host-enrichment.v1+json"
+	case strings.HasSuffix(path, "/timeline") && strings.Contains(path, "/webproperty/"):
+		return "application/vnd.censys.api.v3.web_timeline_event.v1+json"
+	case strings.HasSuffix(path, "/raw"):
+		return "application/x-pem-file"
+	case strings.HasPrefix(path, "/v3/global/asset/webproperty"):
+		return "application/vnd.censys.api.v3.webproperty.v1+json"
+	case strings.HasPrefix(path, "/v3/global/scans/") && !strings.HasSuffix(path, "/rescan"):
+		return "application/vnd.censys.api.v3.trackedscan.v1+json"
 	case strings.HasPrefix(path, "/v3/global/asset/host"):
 		return hostMediaType
 	case strings.HasPrefix(path, "/v3/global/asset/certificate"):
