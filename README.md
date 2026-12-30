@@ -1,4 +1,4 @@
-# censys_go
+# Censys-Go CLI
 
 [![CI](https://github.com/mar0ls/censys_go/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/mar0ls/censys_go/actions/workflows/ci.yml)
 [![Release](https://github.com/mar0ls/censys_go/actions/workflows/release.yml/badge.svg)](https://github.com/mar0ls/censys_go/actions/workflows/release.yml)
@@ -6,9 +6,17 @@
 [![Go version](https://img.shields.io/badge/go-1.26%2B-00ADD8?style=flat&logo=go)](https://golang.org/doc/install)
 [![Docs](https://img.shields.io/badge/docs-generated-blueviolet?style=flat&logo=markdown)](docs/DOCUMENTATION.md)
 
-**Explore internet-wide scan data without leaving the terminal.** `censys_go` is a
-single-binary client for the Censys Platform API (v3): a full-screen explorer for
-looking around, and streaming commands for everything you want to script.
+<div id="header" align="center">
+    <img src="https://media3.giphy.com/media/v1.Y2lkPTc5MGI3NjExcnlxcXUxaHhsa2J0N3ZranM2a3RxaXUyaWRpZW96bHoxY2poaXJ3bCZlcD12MV9pbnRlcm5hbF9naWZfYnlfaWQmY3Q9Zw/q15lIdQWBYs7K/giphy.gif" width="200"/>
+</div>
+
+A command-line client for the Censys Platform API, built on the official
+[censys-sdk-go](https://github.com/censys/censys-sdk-go) (MIT). It runs either as
+subcommands you can put in a pipeline or as an interactive menu.
+
+**Explore internet-wide scan data without leaving the terminal**: `censys_go tui`
+opens a full-screen explorer for looking around, and the commands stream results
+for everything you want to script.
 
 <p align="center">
   <img src="docs/img/explorer.gif" alt="The explorer: running a query, adding a column, reading a complete record and exporting to CSV" width="860"/>
