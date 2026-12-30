@@ -495,4 +495,4 @@ before opening one.
 
 ## License
 
-MIT
+[MIT](LICENSE)
