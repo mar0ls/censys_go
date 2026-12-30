@@ -284,6 +284,13 @@ func TestHint(t *testing.T) {
 		t.Errorf("a refused history window should say so, got %q", got)
 	}
 
+	wide, _ := newStub(t, "org", map[string][]route{"/v3/collections": {{status: 400, media: problemMedia,
+		body: map[string]any{"status": 400, "title": "Bad Request", "detail": "request contained errors"}}}})
+	_, err = wide.CreateCollection(ctx, CollectionParams{Name: "n", Query: "q"})
+	if got := Hint(err); !strings.Contains(got, "too many assets") {
+		t.Errorf("a refused collection should say why, got %q", got)
+	}
+
 	org, _ := newStub(t, "", map[string][]route{"/v3/accounts/users/credits": {{status: 422, media: problemMedia,
 		body: map[string]any{"status": 422, "title": "Unprocessable Entity", "detail": "Missing organization ID"}}}})
 	_, err = org.Balance(ctx)

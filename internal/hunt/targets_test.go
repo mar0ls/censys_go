@@ -150,3 +150,29 @@ func TestReadTargetsFileErrors(t *testing.T) {
 		t.Errorf("missing file = %v, %v", targets, errs)
 	}
 }
+
+func TestReadTargetsTakesEveryExportFormat(t *testing.T) {
+	const want = "198.51.100.1 198.51.100.2"
+	for name, input := range map[string]string{
+		"plain":           "# list\n198.51.100.1\n198.51.100.2\n",
+		"plain with BOM":  "\ufeff198.51.100.1\n198.51.100.2\n",
+		"csv":             "name,ip\n\"a, b\",198.51.100.1\nc,198.51.100.2\n",
+		"csv, Excel":      "\ufeffIP;name\r\n198.51.100.1;a\r\n198.51.100.2;b\r\n",
+		"csv, one column": "host.ip\n198.51.100.1\n198.51.100.2\n",
+		"ndjson":          "{\"ip\":\"198.51.100.1\",\"pad\":\"" + strings.Repeat("x", 200_000) + "\"}\n{\"names\":[\"a certificate\"]}\n{\"ip\":\"198.51.100.2\"}\n",
+		"json":            "\n [ {\"ip\":\"198.51.100.1\"}, {\"host\":{\"ip\":\"198.51.100.2\"}} ]\n",
+		"json strings":    "[\"198.51.100.1\",\"198.51.100.2\"]",
+	} {
+		got, errs := ReadTargets(strings.NewReader(input))
+		if len(errs) != 0 || strings.Join(got, " ") != want {
+			t.Errorf("%s: got %v, errors %v", name, got, errs)
+		}
+	}
+}
+
+func TestReadTargetsReportsBrokenJSON(t *testing.T) {
+	got, errs := ReadTargets(strings.NewReader("{\"ip\":\"198.51.100.1\"}\n{broken"))
+	if len(got) != 1 || len(errs) != 1 {
+		t.Errorf("got %v, errors %v; want what was read plus one error", got, errs)
+	}
+}

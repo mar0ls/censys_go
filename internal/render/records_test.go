@@ -31,7 +31,7 @@ func TestCertificateRecordPicksIdentifyingFields(t *testing.T) {
 
 	got := Certificate(cert)
 	want := []string{
-		"aa11", "dns.google", "Google LLC", "WR2",
+		"aa11", "dns.google", "Google LLC", "", "WR2",
 		"2026-07-20T18:08:33Z", "2026-10-12T18:08:32Z",
 		"false", "true", "a1b2c3", "a.test,b.test,c.test (+1 more)",
 	}

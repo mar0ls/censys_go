@@ -43,6 +43,8 @@ type UI struct {
 
 	// newClient rebuilds the client after the operator changes credentials.
 	newClient func(config.Credentials) *censysx.Client
+
+	explore func(context.Context, *censysx.Client) error
 }
 
 // Options configures a UI.
@@ -56,6 +58,9 @@ type Options struct {
 	Msg io.Writer
 
 	NewClient func(config.Credentials) *censysx.Client
+
+	// Explore, when set, starts the full-screen explorer from the menu.
+	Explore func(context.Context, *censysx.Client) error
 }
 
 // New builds a UI, filling in the standard streams when they are not supplied.
@@ -80,6 +85,7 @@ func New(opts Options) *UI {
 		out:       opts.Out,
 		msg:       opts.Msg,
 		newClient: opts.NewClient,
+		explore:   opts.Explore,
 	}
 }
 
@@ -105,6 +111,11 @@ func (u *UI) Run(ctx context.Context) error {
 		{"DNS lookup (name or address)", u.dns},
 		{"Output format", u.chooseFormat},
 		{"Configure credentials", u.configure},
+	}
+
+	if u.explore != nil {
+		items = append([]menuItem{{"Explore (full screen: search, import, pick fields, export)",
+			func(ctx context.Context) error { return u.explore(ctx, u.client) }}}, items...)
 	}
 
 	labels := make([]string, 0, len(items)+1)
@@ -157,7 +168,7 @@ func (u *UI) ask(prompt string) (string, error) {
 	return strings.TrimSpace(line), nil
 }
 
-// askDefault reads a line, substituting fallback when the operator just hits Enter.
+// askDefault reads a line, substituting fallback when the operator presses Enter.
 func (u *UI) askDefault(prompt, fallback string) (string, error) {
 	answer, err := u.ask(fmt.Sprintf("%s [%s]: ", prompt, fallback))
 	if err != nil {

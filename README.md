@@ -6,102 +6,214 @@
 [![Go version](https://img.shields.io/badge/go-1.26%2B-00ADD8?style=flat&logo=go)](https://golang.org/doc/install)
 [![Docs](https://img.shields.io/badge/docs-generated-blueviolet?style=flat&logo=markdown)](docs/DOCUMENTATION.md)
 
-**A fast, scriptable CLI for the Censys Platform API (v3).** Search the internet,
-pivot from one artifact to the whole campaign, watch collections, tag and comment
-on what you find, and pipe all of it into `jq`. Built on the official
-[censys-sdk-go](https://github.com/censys/censys-sdk-go) (MIT).
+**Explore internet-wide scan data without leaving the terminal.** `censys_go` is a
+single-binary client for the Censys Platform API (v3): a full-screen explorer for
+looking around, and streaming commands for everything you want to script.
 
 <p align="center">
-  <img src="docs/img/hunt.gif" alt="Searching for a C2 population, aggregating it by country, then pivoting from its certificate to every host that served it" width="820"/>
+  <img src="docs/img/explorer.gif" alt="The explorer: running a query, adding a column, reading a complete record and exporting to CSV" width="860"/>
 </p>
 
-> **About the recordings.** Every GIF here is captured against a local mock of the
-> API (`scripts/demo`), not against Censys. Addresses come from the RFC 5737
-> documentation ranges and names end in `.test`, so nothing shown is a real host.
-> Re-record them with `scripts/demo/record.sh`.
+- **See the whole record, for every match.** Complete records of 100 hosts cost
+  one credit, whether they come from a query or from your own list of addresses.
+- **Pick exactly the fields you want** from about 4,500, on screen or with
+  `--fields`, and export them as CSV, JSON, NDJSON or a table.
+- **Feed anything back in.** Plain lists, CIDR ranges, CSV files and earlier
+  exports all work as input.
+- **Pivot in one key** from any value in a record to everything that shares it,
+  and step back when it leads nowhere.
+- **Find what is related**: subdomains, shared certificates, DNS history, and what
+  changed on a host between two dates.
+- **Built for pipes.** Results stream to stdout as they arrive, messages go to
+  stderr, and Ctrl+C keeps what was already written.
+- **Know the price first.** The explorer shows the credits you have left, and
+  states the cost and asks before fetching a list or the rest of a query.
 
 ## Contents
 
-[What it does](#what-it-does) · [Quick start](#quick-start) ·
-[What your plan can use](#what-your-plan-can-use) · [Commands](#commands) ·
-[Recipes](#recipes) · [Output](#output-and-pipelines) · [Security](#security) ·
-[Limits and credits](#limits-and-credits) · [Coming from the Python package](#coming-from-the-python-censys-package) ·
-[Development](#development)
-
-## What it does
-
-| Area | Commands |
-|---|---|
-| **Look up** | `host` (batched, CIDR, stdin), `webprop`, `cert` (batched, `--pem`), `enrich` |
-| **Search** | `search`, `aggregate`, `convert-query` (legacy syntax to CenQL), all optionally inside a collection |
-| **Pivot** | `cert-hosts`, `censeye`, `value-counts`, `dns` (both directions) |
-| **History** | `timeline`, `webprop-timeline`, `service-history`, `host-diff` |
-| **Act** | `rescan`, `discover`, `scan-status` |
-| **Organize** | `collections`, `tags`, `comments` |
-| **Threats** | `threats` |
-| **Account** | `account`, `members`, `credits`, `config` |
-
-It streams (results appear as they arrive), keeps stdout clean for data and puts
-everything else on stderr, retries what the API says is retryable, and stops
-cleanly on Ctrl+C with what it already wrote.
+[Quick start](#quick-start) · [The explorer](#the-explorer) · [Examples](#examples) ·
+[Compared with the `censys` package](#compared-with-the-censys-package) ·
+[Commands](#commands) · [Plans](#what-your-plan-can-use) ·
+[Output](#output-and-pipelines) · [Limits and credits](#limits-and-credits) ·
+[Security](#security) · [Development](#development)
 
 ## Quick start
+
+**1. Install.** Download a binary for Linux, macOS or Windows from the
+[releases page](https://github.com/mar0ls/censys_go/releases), or build it with
+Go 1.26 or newer:
 
 ```bash
 git clone https://github.com/mar0ls/censys_go.git && cd censys_go
 make build                                    # produces ./censys_go
 ```
 
-Tagged releases ship binaries for linux, darwin and windows (amd64, arm64) with a
-`SHA256SUMS`, on the [releases page](https://github.com/mar0ls/censys_go/releases).
-You need Go 1.26 or newer to build from source (the SDK requires it).
-
-**1. Get a token.** Create a Personal Access Token under *Settings > Personal
-Access Tokens* in your Censys account. A Free account is enough to start.
-
-**2. Give it to the tool**, without putting it on a command line:
+**2. Add your token.** Create a Personal Access Token under *Settings > Personal
+Access Tokens* in your Censys account. Any one of these works:
 
 ```bash
-export CENSYS_TOKEN=censys_...                         # for this shell
-echo "censys_..." | censys_go config set --token-stdin # or store it (file mode 0600)
-censys_go config show                                  # where it comes from, token redacted
+export CENSYS_TOKEN=censys_... CENSYS_ORG=...          # for this shell
+echo "censys_..." | censys_go config set --token-stdin # stored, file mode 0600
+censys_go config import config.json                    # {"token": "...", "org_id": "..."}
 ```
 
-**3. Try it.**
+The organization ID belongs to paid plans. A Free account has none and can still
+look up hosts, web properties and certificates; [searching needs a paid
+plan](#what-your-plan-can-use).
+
+**3. Look around.**
 
 ```bash
-censys_go host 1.1.1.1 --format table
-censys_go cert --pem $(censys_go host 1.1.1.1 --quiet | jq -r '.services[0].cert_sha256')
-censys_go account
+censys_go view 1.1.1.1                                 # one complete record
+censys_go tui 'host.services.port=22'                  # the explorer
 ```
 
-Paid plans also have an **organization ID**: pass `--org ID` or set `CENSYS_ORG`.
-Free accounts have none, and the endpoints that need one say so (see below).
+> The recordings on this page run against a local mock of the API with made-up
+> data: documentation addresses (RFC 5737) and names ending in `.test`.
 
-Running `censys_go` with no command opens an interactive menu.
+## The explorer
 
-## What your plan can use
+Start it with `censys_go tui`, optionally followed by a query. Running `censys_go`
+alone opens a menu that leads to it as well.
 
-The Censys docs tie endpoints to plans, and most of the newer ones need an
-organization. This table combines the plan rules from the
-[get started page](https://docs.censys.com/reference/get-started) with what was
-**checked live** using a Free token (no organization).
+| | |
+|---|---|
+| <img src="docs/img/explorer-results.png" alt="A table of hosts matching a query"/> | <img src="docs/img/explorer-fields.png" alt="The field picker filtered to software version"/> |
+| **Search or import.** Run a query, load a file, or type addresses. `n` loads the next page. | **Choose fields** with `f`. Type words to filter; each field shows its value in the current record. Changing fields costs nothing. |
+| <img src="docs/img/explorer-record.png" alt="A complete host record as an indented tree"/> | <img src="docs/img/explorer-export.png" alt="The export form with the equivalent shell command"/> |
+| **Read everything** with `enter`. `/` filters, `←` `→` move between records, `space` turns a field into a column. | **Export** with `e`: the loaded records or everything matching. It shows the command that repeats the export from a script. |
 
-| Command | Needs an org | Plan, per the docs | Checked live (Free) |
-|---|---|---|---|
-| `host`, `webprop`, `cert`, `cert --pem` | no | Free and up | works |
-| `timeline`, `webprop-timeline` | no | Free and up | works |
-| `credits`, `account` | no | any (user wallet without an org) | works |
-| `host-diff` | no | history depth follows the plan | `403`: no access to historical data |
-| `enrich`, `dns`, `service-history` | yes | Global Data: Starter and up | `422 Missing organization ID` |
-| `search`, `aggregate`, `convert-query` | yes | Global Data: Starter and up | `403` (UI only for Free) |
-| `collections`, `tags`, `comments` | yes | Collections: Starter and up | `422 Missing organization ID` |
-| `members` | yes | org admins | needs `--org` |
-| `rescan` | yes | Search and Core, not Starter | not checked (10 credits) |
-| `cert-hosts`, `threats`, `censeye`, `value-counts`, `discover` | yes | Core with the Adversary Investigation module | `422` / not checked |
+**Hunting works the way it does in the web interface**: follow a value, count, narrow
+down, step back.
 
-When the API refuses a call, the error is followed by a `[Hint]` line that says
-which of these is probably the reason.
+<p align="center">
+  <img src="docs/img/explorer-report.png" alt="A report counting matching hosts by country" width="820"/>
+</p>
+
+- `p` on any line of a record **pivots**: it searches for everything sharing that
+  value, be it a certificate, a JARM fingerprint, a banner or an SSH key.
+- `r` **reports** how a field is distributed over everything the query matches.
+  `enter` on a value narrows the query to it.
+- `b` goes **back** to the previous results, and `/` opens the current query for
+  editing.
+
+By default an export holds the columns on screen, in that order, and the form
+lists them. Switch *Content* to complete records for everything; use ndjson or json
+for that, since csv and table are flat and get summary columns only. Country name,
+country code and city are in every host export except one where you pick other fields.
+
+An export replaces an existing file only after you confirm, and only once it is
+complete. If it stops halfway, the records fetched so far are kept in a `.part`
+file beside it.
+
+## Examples
+
+**Complete records for every host matching a query**
+
+```bash
+censys_go search 'host.services.software.product="openssh" and host.location.country="Poland"' \
+  --pages 5 --full > hosts.ndjson
+```
+
+**A spreadsheet with only the columns you need**
+
+```bash
+censys_go fields software version              # find the field names, offline
+censys_go search 'host.services.port=9001' --pages 0 --format csv --output hits.csv \
+  --fields host.ip,host.location.country,host.services.port,host.services.software.version
+```
+
+**Use that file as the next input**
+
+```bash
+censys_go enrich -f hits.csv --format table    # no standard credits
+```
+
+**Map a domain, and check your own exposure**
+
+<p align="center">
+  <img src="docs/img/discover.gif" alt="subdomains, hnri, fields and search with chosen fields" width="820"/>
+</p>
+
+```bash
+censys_go subdomains example.com --format csv  # DNS, web properties and certificates
+censys_go hnri                                 # what your own address exposes
+```
+
+**Hunt a C2 population, then widen it from one certificate**
+
+<p align="center">
+  <img src="docs/img/hunt.gif" alt="Searching for a population, aggregating it by country, then pivoting from its certificate" width="820"/>
+</p>
+
+```bash
+censys_go search 'host.services.port=9001 and host.services.software.product:"Team Server"' --pages 0 > c2.ndjson
+censys_go cert-hosts 3fa1b2c4... --since 2026-01-01 --pages 3 --format csv > observed.csv
+censys_go host -f observed.csv > fleet.ndjson
+```
+
+**Reconstruct what happened on a host**
+
+```bash
+censys_go service-history 198.51.100.7 --port 9001 --since 2026-03-01 --until 2026-04-01
+censys_go host-diff 198.51.100.7 --since 2026-03-01
+censys_go view 198.51.100.7 --at 2026-03-15 | jq '.services[].port'
+```
+
+**Ask what an address shares with the rest of the internet**
+
+```bash
+censys_go censeye run 198.51.100.7
+censys_go value-counts --where 'host.services.jarm.fingerprint=07d14d...' -q 'host.location.country="NL"'
+```
+
+**Bring old queries along, and keep one current as a collection**
+
+```bash
+censys_go convert-query -f legacy.txt --format csv
+censys_go collections create --name team-server-fleet --query 'host.services.port=9001'
+censys_go collections events COLLECTION_ID --since 2026-05-01
+```
+
+**Leave a trail for the team**
+
+```bash
+censys_go tags create --name ir-42
+censys_go tags assign TAG_ID 198.51.100.7
+censys_go comments add 198.51.100.7 C2 panel, matches IR-42
+```
+
+### Writing queries
+
+Queries are CenQL, and every field starts with its dataset: `host.`, `cert.` or
+`web.`. A bare `services.port` is not a field; `host.services.port` is. `:` is a
+case-insensitive match on words and `=` is exact, so use `=` for ports and
+fingerprints. When a field name is wrong, the error suggests the right one.
+
+## Compared with the `censys` package
+
+The Python package [`censys`](https://pypi.org/project/censys/) and its command
+line use the older Search v2 API, which Censys is replacing with the Platform API
+used here. This compares the search commands of version 2.3.0:
+
+| `censys` | `censys_go` | What is different |
+|---|---|---|
+| `search QUERY` | `search QUERY` | One query covers hosts, certificates and web properties; results stream instead of being collected first |
+| `--index-type certificates` | a `cert.` query | No switch needed |
+| `--fields`, `--pages`, `--open` | the same | `--fields` also sets table and CSV columns; every page is `--pages 0`, not `-1` |
+| JSON output | `ndjson`, `json`, `table`, `csv` | |
+| `view ID` | `view ID` | Also takes web properties, and tells the kinds apart by itself |
+| `view --at-time` | `view --at` | |
+| `subdomains` | `subdomains` | Adds DNS and web properties to certificates, and does not mistake `notexample.com` for a subdomain of `example.com` |
+| `hnri` | `hnri` | Recognizes more risky services, accepts any address |
+| `account`, `config` | `account`, `credits`, `config` | |
+| field completion | field completion | In bash, zsh and fish |
+| | `tui`, `enrich`, `dns`, `host-diff`, `service-history`, `censeye`, `collections`, `tags`, `comments`, `rescan`, ... | Not in the package's command line |
+
+Where the package does more: it is also a Python library, and it covers Attack
+Surface Management (ASM), which is out of scope here. For the Platform API in
+Python, Censys publishes
+[`censys-platform`](https://github.com/censys/censys-sdk-python).
 
 ## Commands
 
@@ -113,7 +225,8 @@ censys_go [flags] <command> [flags] [arguments]
 
 | Command | Purpose |
 |---|---|
-| `host [IP\|CIDR ...] [-f FILE] [--at T]` | Hosts by address; reads stdin with no arguments; one request per 100 |
+| `view IP\|SHA256\|HOST:PORT [--fields F] [--open]` | The complete record of one asset, whichever kind it is |
+| `host [IP\|CIDR ...] [-f FILE] [--at T] [--full] [--fields F]` | Hosts by address; reads stdin with no arguments. A list leaves out addresses without scanned services unless you add `--unscanned` |
 | `webprop HOST:PORT ... [-f FILE] [--at T]` | Web properties, in batches |
 | `cert SHA256 ... [-f FILE] [--pem]` | Certificates; `--pem` prints the certificate itself |
 | `enrich [IP ...] [--fields F] [--exclude F]` | Location, ASN, labels, reputation, with no standard credits |
@@ -122,8 +235,10 @@ censys_go [flags] <command> [flags] [arguments]
 
 | Command | Purpose |
 |---|---|
-| `search -q QUERY [--pages N] [--collection ID]` | Run a CenQL query and stream hosts |
-| `aggregate -q QUERY [--field F] [--collection ID]` | Bucket a query to see a distribution |
+| `search QUERY [--pages N] [--full] [--fields F] [--collection ID] [--open]` | Run a CenQL query and stream hosts, certificates and web properties |
+| `subdomains DOMAIN [--pages N]` | Names under a domain, from DNS, web properties and certificates |
+| `fields [WORD ...]` | Field names for queries and `--fields`; works offline |
+| `aggregate QUERY [--field F] [--collection ID]` | Bucket a query to see a distribution |
 | `convert-query QUERY ... [-f FILE]` | Translate legacy Search queries into CenQL |
 | `cert-hosts SHA256 [--since D] [--port N]` | Every host seen serving a certificate, even dark ones |
 | `censeye run TARGET` | Find the rare attributes an asset shares with others |
@@ -177,7 +292,8 @@ Destructive actions (`delete`) need `--yes`.
 | Command | Purpose |
 |---|---|
 | `account` / `members` / `credits [--days N]` | Who you are, who else is in the org, what you have left |
-| `config show\|path\|set\|clear` | See where credentials come from, store or remove them |
+| `hnri [IP]` | Services your own address exposes, riskiest first |
+| `config show\|path\|set\|import\|clear` | See where credentials come from, store or remove them |
 | `completion bash\|zsh\|fish` | Shell completion, generated from the command table |
 | `threats [-q QUERY]` | Active threats Censys observes |
 
@@ -202,91 +318,58 @@ censys_go completion fish > ~/.config/fish/completions/censys_go.fish
 Exit status: `0` success, `2` malformed command line, `130` interrupted, `1`
 otherwise. An interrupt keeps what was already written.
 
-## Recipes
+## What your plan can use
 
-Hunt a C2 population, then widen it from one certificate:
+The Censys docs tie endpoints to plans, and most of the newer ones need an
+organization. This table combines the plan rules from the
+[get started page](https://docs.censys.com/reference/get-started) with what was
+**checked live** using a Free token (no organization).
 
-```bash
-censys_go search -q 'host.services.port=9001 and host.services.software.product:"Team Server"' --pages 0 > c2.ndjson
-censys_go cert-hosts 3fa1b2c4... --since 2026-01-01 --pages 3 --format csv > observed.csv
-cut -d, -f1 observed.csv | tail -n +2 | sort -u | censys_go host > fleet.ndjson
-```
+| Command | Needs an org | Plan, per the docs | Checked live (Free) |
+|---|---|---|---|
+| `host`, `webprop`, `cert`, `cert --pem` (and `view`, `hnri`, which use the same endpoints) | no | Free and up | works |
+| `timeline`, `webprop-timeline` | no | Free and up | works |
+| `credits`, `account` | no | any (user wallet without an org) | works |
+| `host-diff` | no | history depth follows the plan | `403`: no access to historical data |
+| `enrich`, `dns`, `service-history` | yes | Global Data: Starter and up | `422 Missing organization ID` |
+| `search`, `aggregate`, `convert-query`, `subdomains`, `tui` | yes | Global Data: Starter and up | `search`: `403` (UI only for Free) |
+| `collections`, `tags`, `comments` | yes | Collections: Starter and up | `422 Missing organization ID` |
+| `members` | yes | org admins | needs `--org` |
+| `rescan` | yes | Search and Core, not Starter | not checked |
+| `cert-hosts`, `threats`, `censeye`, `value-counts`, `discover` | yes | Core with the Adversary Investigation module | `422` / not checked |
 
-Ask what an address shares with the rest of the internet, then test a pivot:
+With an organization on a paid plan, everything in the table was checked live
+except `discover`, and except what needs the Adversary Investigation module, where
+only the refusal was seen (`cert-hosts`, `threats`, `censeye`, `value-counts`).
+Collections accept only queries with a limited number of matches: one with 633 was
+accepted and one with 22,517 refused.
 
-```bash
-censys_go censeye run 198.51.100.7
-censys_go value-counts --where 'host.services.jarm.fingerprint=07d14d...' -q 'host.location.country="NL"'
-```
-
-Enrich a list without spending credits, and keep only what you need:
-
-```bash
-censys_go enrich -f suspects.txt --fields services.port --format table
-```
-
-Was port 9001 open when the incident happened, and what changed since?
-
-```bash
-censys_go service-history 198.51.100.7 --port 9001 --since 2026-03-01 --until 2026-04-01
-censys_go host-diff 198.51.100.7 --since 2026-03-01
-```
-
-Move old saved queries to CenQL, then turn one into a collection:
-
-```bash
-censys_go convert-query -f legacy.txt --format csv
-censys_go collections create --name team-server-fleet --query 'host.services.port=9001'
-censys_go collections events COLLECTION_ID --since 2026-05-01
-```
-
-Leave a trail on the asset:
-
-```bash
-censys_go tags create --name ir-42
-censys_go tags assign TAG_ID 198.51.100.7
-censys_go comments add 198.51.100.7 C2 panel, matches IR-42
-```
-
-Query syntax is CenQL, and every field carries its dataset prefix: a bare
-`services.port` matches nothing, it has to be `host.services.port`. `:` is a
-case-insensitive tokenized match and `=` is exact, so use `=` for fingerprints and
-ports. Queries copied from the legacy syntax will not run as-is; use
-`convert-query`.
+When the API refuses a call, the error is followed by a `[Hint]` line that says
+which of these is probably the reason.
 
 ## Output and pipelines
 
 `ndjson` (the default) writes one JSON document per line: it streams, it survives
 truncation, and `jq` and DuckDB read it directly. `json` writes one array.
 `table` and `csv` project each result onto columns chosen for its kind; the JSON
-formats always carry the full record. Long lists are truncated in the tabular
-formats only.
+formats carry more: a compact summary for hosts by default, and the complete
+record with `--full` or `view`. Long lists are truncated in the default tabular
+columns only. `--fields` picks exactly what is written, in every format; an object
+such as `host.location` stands for everything in it.
 
 Results go to stdout and diagnostics to stderr, so redirecting stdout gives a file
-containing only data. `cert --pem` is the one exception to `--format`: PEM is not
-a record, so it is written as is.
+containing only data. With `--output`, a run that fails before producing anything
+leaves the previous file alone. `cert --pem` is the one exception to `--format`:
+PEM is not a record, so it is written as is.
 
 Censys answers for almost any address, so a record coming back does not mean the
-host is live. Commands that fetch hosts report how many had no scanned services,
-which usually means the target list was wrong rather than that the hosts are
+host is live. Commands that fetch hosts report how many had no scanned services;
+a high number usually means the target list was wrong rather than that the hosts are
 quiet.
 
-## Security
-
-- **Tokens stay out of command lines.** `config set` reads the token from stdin
-  and refuses `--token`, which would land in your shell history and process list.
-  Tokens from the environment are never written to disk.
-- **The stored file is `0600`** in a `0700` directory, and `config show` prints
-  the token redacted.
-- **Nothing is sent that you did not ask for.** There is no telemetry and no
-  update check. Credentials go only to the API host.
-- **Writes need confirmation.** Every `delete` requires `--yes`, and bulk work
-  such as `tags bulk-assign` runs as a background operation you can inspect.
-- **Inputs are bounded.** Input lines and PEM responses have size caps, batch
-  sizes are checked before a request is made, and CIDR prefixes wider than 4096
-  addresses are refused rather than expanded.
-- **A corrupt config is never overwritten**, so a bad file cannot silently cost
-  you a working setup.
+CSV cells hold what the remote host sent, unchanged. Import a file with banners or
+page titles into a spreadsheet as text, so that a cell starting with `=` is not run
+as a formula. The `table` format and the explorer drop control characters.
 
 ## Limits and credits
 
@@ -297,8 +380,11 @@ run one command at a time on a small plan.
 
 | Action | Cost |
 |---|---|
-| `search` | 1 credit, plus 1 per extra page of 100 |
-| `host` | 1 credit per asset |
+| `search`, `tui` queries and pivots | 1 credit per page of 100, with or without `--full` |
+| `subdomains` | 2 credits, plus 1 per page of 100 certificates |
+| `host` with a list, explorer imports | 1 credit per 100 addresses, scanned or not |
+| `host` with one address, `--at` or `--no-batch`, or without an organization; `view` | 1 credit per address |
+| `host --unscanned` with a list | as for a list, plus 1 credit per address without scanned services |
 | `cert-hosts` | **5 credits per page** of 100 |
 | `rescan` | **10 credits** per scan, Enterprise |
 | `enrich` | no standard credits; Core is capped at 20,000 calls a day |
@@ -306,26 +392,39 @@ run one command at a time on a small plan.
 
 The rest are not stated in the SDK documentation; see the
 [Censys credit page](https://docs.censys.com/docs/censys-credits) before a large
-sweep. Commands that cost more than a lookup say so before they start, and
-`credits` shows the balance first.
+sweep. Commands that cost more than a lookup say so before they start.
 
-## Coming from the Python `censys` package?
+**How a list gets cheap.** Looking up 100 addresses costs 100 credits, including
+those Censys knows nothing about. Searching for the same addresses costs 1 and
+returns the same complete records, so that is what `host` and the explorer do. A
+search does not return addresses without scanned services: they are counted and
+left out, `enrich` shows their location and network for no standard credits, and
+`--unscanned` looks them up anyway.
 
-The legacy `censys` package wraps the older Search v2 and ASM APIs, which Censys is
-replacing with the Platform API this tool uses. The equivalent Python client for
-the new API is [`censys-platform`](https://github.com/censys/censys-sdk-python).
+**What is left.** `credits` reports the balance. The explorer keeps it in the top
+right corner, and at a terminal the commands that spend credits end with it.
+Reading it is free, a charge takes a few seconds to show, and an organization's
+balance is shared by all its members. Choosing other fields, reading records, going
+back and exporting what is loaded cost nothing.
 
-| In the Python CLI | Here |
-|---|---|
-| `censys search` | `search` |
-| `censys view` | `host`, `cert`, `webprop` |
-| `censys account` | `account`, `credits` |
-| `censys config` | `config` |
-| hosts / certs bulk view | `host` and `cert` take a list, a file or stdin |
-| comments, tags | `comments`, `tags` |
-| (not there) | `enrich`, `dns`, `host-diff`, `censeye`, `value-counts`, `collections`, `rescan`, `convert-query`, shell completion |
+## Security
 
-ASM (Attack Surface Management) and the legacy v1 endpoints are out of scope.
+- **Tokens stay out of command lines.** `config set` reads the token from stdin
+  and refuses `--token`, which would land in your shell history and process list.
+  Tokens from the environment are never written to disk.
+- **The stored file is `0600`** in a `0700` directory, and `config show` prints
+  the token redacted.
+- **Nothing is sent that you did not ask for.** There is no telemetry and no
+  update check. Credentials go only to the API host. The one call elsewhere is
+  `hnri` without an address, which asks `api.ipify.org` for your public address
+  and carries no credentials.
+- **Writes need confirmation.** Every `delete` requires `--yes`, and bulk work
+  such as `tags bulk-assign` runs as a background operation you can inspect.
+- **Inputs are bounded.** Input lines and PEM responses have size caps, batch
+  sizes are checked before a request is made, and CIDR prefixes wider than 4096
+  addresses are refused rather than expanded.
+- **A corrupt config is never overwritten**, so a bad file cannot silently cost
+  you a working setup. Only an explicit `config import` replaces it.
 
 ## Development
 
@@ -363,8 +462,9 @@ never run.
 | `internal/censysx` | SDK facade: client, typed calls, pagination, error hints |
 | `internal/render` | Streaming ndjson/json/table/csv writers and per-kind records |
 | `internal/config` | Credential resolution and storage |
-| `internal/hunt` | Target parsing: addresses, CIDR expansion, dedup |
+| `internal/hunt` | Target parsing: lists, CSV, JSON, CIDR expansion, dedup |
 | `internal/ui` | The interactive menu |
+| `internal/tui` | The full-screen explorer |
 | `scripts/demo` | Mock API and VHS tapes that produce the GIFs |
 | `scripts/smoke.sh` | Read-only check of every command against the live API |
 

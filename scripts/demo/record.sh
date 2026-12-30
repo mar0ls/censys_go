@@ -25,7 +25,7 @@ sleep 1
 export PATH="$work:$PATH"
 tapes=("$@")
 if [ ${#tapes[@]} -eq 0 ]; then
-	tapes=(hunt enrich-dns rescan analyze team)
+	tapes=(explorer discover hunt enrich-dns rescan analyze team)
 fi
 
 for tape in "${tapes[@]}"; do

@@ -119,6 +119,7 @@ func (c *Client) HostDiff(ctx context.Context, id string, from, to time.Time) ([
 	return DiffHosts(NewHostRecord(older), NewHostRecord(newer)), nil
 }
 
+// when words an instant for an error, with the zero time meaning now.
 func when(t time.Time) string {
 	if t.IsZero() {
 		return "now"

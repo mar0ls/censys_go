@@ -21,11 +21,17 @@ func Hint(err error) string {
 	}
 
 	switch StatusOf(err) {
+	case http.StatusBadRequest:
+		// The API gives no reason. Checked live in December 2026: a query with
+		// 633 matches was accepted and one with 22,517 was not.
+		if strings.Contains(err.Error(), "collection") {
+			return "a query that is invalid or matches too many assets is refused this way; count its matches with search or aggregate and narrow it"
+		}
 	case http.StatusUnauthorized:
 		return "the token is missing, wrong or expired; create a Personal Access Token under Settings > Personal Access Tokens"
 	case http.StatusForbidden:
 		if strings.Contains(strings.ToLower(Explain(err)), "historical") {
-			return "your plan keeps less history than the window asked for (Starter 7 days, Search and Core at least 31); try a shorter --since"
+			return "your plan keeps less history than the window asked for (Starter 7 days, Search and Core at least 31); try a later --since or --at"
 		}
 		return "your plan or token role does not include this endpoint; Free covers host, web property and certificate lookups, " +
 			"Starter adds most of the rest, and Search/Core add everything (Adversary Investigation needs Core plus the module)"

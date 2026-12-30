@@ -529,7 +529,7 @@ func servicePage(next string, ports ...string) []route {
 	ranges := make([]any, 0, len(ports))
 	for _, p := range ports {
 		ranges = append(ranges, map[string]any{"ip": "198.51.100.1", "port": p, "protocol": "HTTP",
-			"transport_protocol": "tcp", "start_time": day, "end_time": day})
+			"transport_protocol": "TCP", "start_time": day, "end_time": day})
 	}
 	page := map[string]any{"ranges": ranges}
 	if next != "" {
@@ -553,7 +553,7 @@ func TestServiceHistoryPaginatesAndSendsFilters(t *testing.T) {
 
 	first := s.calls[0].Query
 	for k, v := range map[string]string{
-		"port": "443", "protocol": "http", "transport_protocol": "tcp",
+		"port": "443", "protocol": "HTTP", "transport_protocol": "",
 		"start_time": "2026-01-01T00:00:00Z", "end_time": "2026-02-01T00:00:00Z", "page_size": "100",
 	} {
 		if first.Get(k) != v {
@@ -596,6 +596,15 @@ func TestServiceHistoryLimitsAndErrors(t *testing.T) {
 	c, s = newStub(t, "org", nil)
 	if _, err := c.ServiceHistory(cancelled, ServiceHistoryParams{Host: "198.51.100.1"}, nop); !errors.Is(err, context.Canceled) || s.count() != 0 {
 		t.Errorf("cancelled: err=%v calls=%d", err, s.count())
+	}
+
+	// The stub, like the API, spells the transport in upper case.
+	for transport, want := range map[string]int{"tcp": 1, "udp": 0, "": 1} {
+		c, _ = newStub(t, "org", map[string][]route{path: servicePage("", "80")})
+		got := 0
+		if _, err := c.ServiceHistory(ctx, ServiceHistoryParams{Host: "198.51.100.1", Transport: transport}, func(components.ServiceOnHostRange) error { got++; return nil }); err != nil || got != want {
+			t.Errorf("transport %q: %d ranges, want %d (%v)", transport, got, want, err)
+		}
 	}
 
 	for _, tr := range []string{"tcp", "UDP", "quic"} {

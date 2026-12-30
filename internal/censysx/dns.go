@@ -168,6 +168,7 @@ func (c *Client) DNS(ctx context.Context, p DNSParams, fn func(DNSRecord) error)
 	return total, pages, nil
 }
 
+// dnsNameBounds fetches a name's records, each with one first/last pair.
 func (c *Client) dnsNameBounds(ctx context.Context, q dnsQuery) (*dnsPage, error) {
 	req := operations.V3GlobaldataDNSNameResolutionBoundRequest{
 		Name: q.target, StartTime: q.start, EndTime: q.end, PageSize: &q.size, PageToken: q.token,
@@ -191,6 +192,7 @@ func (c *Client) dnsNameBounds(ctx context.Context, q dnsQuery) (*dnsPage, error
 	return page, nil
 }
 
+// dnsNameRanges fetches a name's records with every observation window.
 func (c *Client) dnsNameRanges(ctx context.Context, q dnsQuery) (*dnsPage, error) {
 	req := operations.V3GlobaldataDNSNameResolutionRangesRequest{
 		Name: q.target, StartTime: q.start, EndTime: q.end, PageSize: &q.size, PageToken: q.token,
@@ -214,6 +216,7 @@ func (c *Client) dnsNameRanges(ctx context.Context, q dnsQuery) (*dnsPage, error
 	return page, nil
 }
 
+// dnsIPBounds fetches the names pointing at an address, folded.
 func (c *Client) dnsIPBounds(ctx context.Context, q dnsQuery) (*dnsPage, error) {
 	req := operations.V3GlobaldataDNSIPResolutionBoundRequest{
 		IP: q.target, StartTime: q.start, EndTime: q.end, PageSize: &q.size, PageToken: q.token,
@@ -239,6 +242,7 @@ func (c *Client) dnsIPBounds(ctx context.Context, q dnsQuery) (*dnsPage, error) 
 	return page, nil
 }
 
+// dnsIPRanges fetches the names pointing at an address, window by window.
 func (c *Client) dnsIPRanges(ctx context.Context, q dnsQuery) (*dnsPage, error) {
 	req := operations.V3GlobaldataDNSIPResolutionRangesRequest{
 		IP: q.target, StartTime: q.start, EndTime: q.end, PageSize: &q.size, PageToken: q.token,

@@ -97,7 +97,7 @@ run censeye-list         censeye list
 run value-counts         value-counts --where 'host.services.port=22'
 
 # cert-hosts needs a real fingerprint: take one off the host.
-cert="$("$bin" --quiet host "$ip" 2>/dev/null | jq -r '[.services[].cert_sha256 | select(. != "")][0] // empty' 2>/dev/null | head -1)"
+cert="$("$bin" --quiet host "$ip" 2>/dev/null | jq -r '[.services[].cert_sha256 // empty][0] // empty' 2>/dev/null | head -1)"
 if [ -n "$cert" ]; then
 	run cert-hosts       cert-hosts "$cert" --pages 1
 else
@@ -138,9 +138,11 @@ if [ "${ORG_WRITE:-0}" = 1 ]; then
 		run comment-delete   comments delete "$cmt" --yes
 	fi
 
-	run collection-create collections create --name "$stamp" --query 'host.services.port=65000'
+	run collection-create collections create --name "$stamp" --query "host.services.port=443 and host.ip=\"$ip\""
 	newcol="$(first_id "$out/collection-create.out" id)"
 	if [ -n "$newcol" ]; then
+		run collection-get    collections get "$newcol"
+		run collection-events collections events "$newcol" --pages 1
 		run collection-update collections update "$newcol" --description "updated"
 		run collection-delete collections delete "$newcol" --yes
 	fi

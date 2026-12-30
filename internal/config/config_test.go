@@ -4,6 +4,8 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
 )
 
@@ -298,5 +300,50 @@ func TestDelete(t *testing.T) {
 	}
 	if _, err := Load(); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("file still there: %v", err)
+	}
+}
+
+func TestSaveTightensAnExistingFile(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	path := filepath.Join(home, Dir, FileName)
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("{}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := Save(Credentials{Token: "t"}); err != nil {
+		t.Fatal(err)
+	}
+	if info, err := os.Stat(path); err != nil || (runtime.GOOS != "windows" && info.Mode().Perm() != 0o600) {
+		t.Errorf("mode = %v, err = %v", info.Mode(), err)
+	}
+}
+
+func TestSaveAndDeleteReportFailures(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	// A file where the directory belongs.
+	if err := os.WriteFile(filepath.Join(home, Dir), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := Save(Credentials{Token: "t"}); err == nil {
+		t.Error("Save succeeded without a directory")
+	}
+	if err := Delete(); err == nil {
+		t.Error("Delete succeeded on a path that cannot exist")
+	}
+}
+
+func TestLoadFileRejectsBrokenJSON(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "c.json")
+	if err := os.WriteFile(path, []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadFile(path); err == nil || !strings.Contains(err.Error(), path) {
+		t.Errorf("err = %v, want one naming the file", err)
 	}
 }

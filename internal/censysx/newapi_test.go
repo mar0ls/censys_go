@@ -44,8 +44,8 @@ func TestParseRescanTarget(t *testing.T) {
 		want                      RescanTarget
 		wantErr                   string
 	}{
-		{"198.51.100.1:443", "HTTP", "", RescanTarget{Host: "198.51.100.1", Port: 443, Protocol: "http", Transport: "tcp"}, ""},
-		{"[2001:db8::1]:53", "dns", "UDP", RescanTarget{Host: "2001:db8::1", Port: 53, Protocol: "dns", Transport: "udp"}, ""},
+		{"198.51.100.1:443", "http", "", RescanTarget{Host: "198.51.100.1", Port: 443, Protocol: "HTTP", Transport: "tcp"}, ""},
+		{"[2001:db8::1]:53", "dns", "UDP", RescanTarget{Host: "2001:db8::1", Port: 53, Protocol: "DNS", Transport: "udp"}, ""},
 		{"example.test:8443", "", "", RescanTarget{Host: "example.test", Port: 8443}, ""},
 		{"198.51.100.1:443", "", "", RescanTarget{}, "needs --protocol"},
 		{"198.51.100.1", "http", "", RescanTarget{}, "host:port"},

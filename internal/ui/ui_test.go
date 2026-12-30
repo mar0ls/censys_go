@@ -261,7 +261,7 @@ func TestSearchWritesHostsAndHandlesZeroPages(t *testing.T) {
 	if !strings.Contains(out.String(), "198.51.100.1") {
 		t.Errorf("result missing:\n%s", out.String())
 	}
-	for _, want := range []string{"Example queries", "1 hosts written", "Pivot material: 1 unique IPs, 1 certificates, 1 JARM fingerprints"} {
+	for _, want := range []string{"Example queries", "1 results written", "Pivot material: 1 unique IPs, 1 certificates, 1 JARM fingerprints"} {
 		if !strings.Contains(msg.String(), want) {
 			t.Errorf("messages missing %q:\n%s", want, msg.String())
 		}
@@ -343,10 +343,13 @@ func TestHost(t *testing.T) {
 }
 
 func TestBulkFetchConfirmsThenStreams(t *testing.T) {
-	routes := map[string]reply{"/v3/global/asset/host": {media: hostMedia, body: result([]any{
-		map[string]any{"resource": hostResource("198.51.100.1")},
-		map[string]any{"resource": map[string]any{"ip": "198.51.100.2"}},
-	})}}
+	routes := map[string]reply{
+		"/v3/global/search/query": {body: result(map[string]any{"total_hits": 2, "hits": []any{
+			map[string]any{"host_v1": map[string]any{"resource": hostResource("198.51.100.1")}},
+			map[string]any{"host_v1": map[string]any{"resource": map[string]any{"ip": "198.51.100.2"}}},
+		}})},
+		"/v3/global/asset/host": {media: hostMedia, body: result([]any{})},
+	}
 
 	u, out, msg := newUI(t, "y\n", routes)
 	if err := u.bulkFetch(context.Background(), []string{"198.51.100.1", "198.51.100.2", "198.51.100.3"}); err != nil {
@@ -355,7 +358,7 @@ func TestBulkFetchConfirmsThenStreams(t *testing.T) {
 	if strings.Count(out.String(), "\n") != 2 {
 		t.Errorf("want two records:\n%s", out.String())
 	}
-	for _, want := range []string{"3 hosts to fetch in 1 request(s)", "2 hosts written, 1 not present", "1 of 2 have no scanned services"} {
+	for _, want := range []string{"3 hosts to fetch for 1 credit(s)", "2 hosts written, 1 left out", "1 of 2 have no scanned services"} {
 		if !strings.Contains(msg.String(), want) {
 			t.Errorf("messages missing %q:\n%s", want, msg.String())
 		}
@@ -680,5 +683,58 @@ func TestBulkTargetsFromAFile(t *testing.T) {
 	targets, errs, err := mustUI(t, filepath.Join(t.TempDir(), "gone.txt")+"\n", nil).bulkTargets(1)
 	if err != nil || len(targets) != 0 || len(errs) == 0 {
 		t.Errorf("missing file = %v, %v, %v; want the open failure reported as a target error", targets, errs, err)
+	}
+}
+
+func TestUseCredentials(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	stored := filepath.Join(home, config.Dir, config.FileName)
+
+	u := mustUI(t, "n\ny\n", nil)
+	rebuilt := 0
+	u.newClient = func(config.Credentials) *censysx.Client { rebuilt++; return u.client }
+
+	if err := u.useCredentials(config.Credentials{}); err == nil {
+		t.Error("an empty token must be refused")
+	}
+	creds := config.Credentials{OrgID: "o", Token: "t"}
+	if err := u.useCredentials(creds); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(stored); err == nil || u.creds != creds {
+		t.Error("declining to save must still use the credentials for the session")
+	}
+	if err := u.useCredentials(creds); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(stored); err != nil || rebuilt != 2 {
+		t.Errorf("stored: %v, clients built: %d", err, rebuilt)
+	}
+}
+
+func TestSearchShowsHitsThatAreNotHosts(t *testing.T) {
+	u, out, msg := newUI(t, "cert.names: a.test\n1\n", map[string]reply{"/v3/global/search/query": {body: result(map[string]any{
+		"total_hits": 1,
+		"hits":       []any{map[string]any{"certificate_v1": map[string]any{"resource": map[string]any{"fingerprint_sha256": fingerprint}}}},
+	})}})
+	if err := u.search(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), fingerprint) || !strings.Contains(msg.String(), "1 results written") || strings.Contains(msg.String(), "Pivot") {
+		t.Errorf("out = %s, msg = %s", out, msg)
+	}
+}
+
+func TestActionsReportAPIFailures(t *testing.T) {
+	refused := reply{status: 403, media: "application/problem+json", body: map[string]any{"status": 403, "title": "Forbidden"}}
+	u := mustUI(t, "198.51.100.1\n", map[string]reply{"/v3/global/asset/enrichment/host/198.51.100.1": refused})
+	if err := u.enrich(context.Background()); err == nil {
+		t.Error("enrich swallowed the failure")
+	}
+	u = mustUI(t, fingerprint+"\n", map[string]reply{"/v3/global/asset/certificate/" + fingerprint: refused})
+	if err := u.certificate(context.Background()); err == nil {
+		t.Error("certificate swallowed the failure")
 	}
 }

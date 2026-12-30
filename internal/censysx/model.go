@@ -11,13 +11,15 @@ import (
 // a table, a CSV row, or a pivot query. The full asset is kept in Raw for
 // callers that need everything.
 type HostRecord struct {
-	IP       string          `json:"ip"`
-	ASN      int             `json:"asn,omitempty"`
-	ASName   string          `json:"as_name,omitempty"`
-	Country  string          `json:"country,omitempty"`
-	City     string          `json:"city,omitempty"`
-	DNSNames []string        `json:"dns_names,omitempty"`
-	Services []ServiceRecord `json:"services,omitempty"`
+	IP      string `json:"ip"`
+	ASN     int    `json:"asn,omitempty"`
+	ASName  string `json:"as_name,omitempty"`
+	Country string `json:"country,omitempty"`
+	// CountryCode is the ISO 3166-1 alpha-2 code, for joining and filtering.
+	CountryCode string          `json:"country_code,omitempty"`
+	City        string          `json:"city,omitempty"`
+	DNSNames    []string        `json:"dns_names,omitempty"`
+	Services    []ServiceRecord `json:"services,omitempty"`
 
 	Raw *components.Host `json:"-"`
 }
@@ -102,6 +104,7 @@ func NewHostRecord(host *components.Host) HostRecord {
 	}
 	if loc := host.GetLocation(); loc != nil {
 		rec.Country = deref(loc.GetCountry())
+		rec.CountryCode = deref(loc.GetCountryCode())
 		rec.City = deref(loc.GetCity())
 	}
 	if dns := host.GetDNS(); dns != nil {
@@ -117,6 +120,7 @@ func NewHostRecord(host *components.Host) HostRecord {
 	return rec
 }
 
+// newServiceRecord flattens one service.
 func newServiceRecord(svc *components.Service) ServiceRecord {
 	rec := ServiceRecord{
 		Port:       deref(svc.GetPort()),
@@ -126,8 +130,12 @@ func newServiceRecord(svc *components.Service) ServiceRecord {
 	if tp := svc.GetTransportProtocol(); tp != nil {
 		rec.Transport = string(*tp)
 	}
-	if sw := svc.GetSoftware(); len(sw) > 0 {
-		rec.Software = softwareLabel(sw[0])
+	// The first entry is often blank: with field selection the API returns {}
+	// for an attribute that carries none of the requested fields.
+	for _, sw := range svc.GetSoftware() {
+		if rec.Software = softwareLabel(sw); rec.Software != "" {
+			break
+		}
 	}
 	// The digest appears in two places. host.services.cert.fingerprint_sha256 is
 	// the field the docs point at for pivoting and the one DefaultSearchFields
@@ -149,11 +157,11 @@ func newServiceRecord(svc *components.Service) ServiceRecord {
 	return rec
 }
 
-// softwareLabel renders an Attribute as "vendor product version", skipping the
+// softwareLabel renders an Attribute as "vendor product version update", skipping the
 // parts the scan did not identify.
 func softwareLabel(a components.Attribute) string {
-	parts := make([]string, 0, 3)
-	for _, p := range []*string{a.GetVendor(), a.GetProduct(), a.GetUpdate()} {
+	parts := make([]string, 0, 4)
+	for _, p := range []*string{a.GetVendor(), a.GetProduct(), a.GetVersion(), a.GetUpdate()} {
 		if v := deref(p); v != "" {
 			parts = append(parts, v)
 		}
@@ -204,6 +212,7 @@ func distinct(push func(yield func(string))) []string {
 	return out
 }
 
+// deref returns what p points at, or the zero value for nil.
 func deref[T any](p *T) T {
 	if p == nil {
 		var zero T

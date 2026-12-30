@@ -63,14 +63,16 @@ func (c *Client) ServiceHistory(ctx context.Context, p ServiceHistoryParams, fn 
 		req.Port = censys.Pointer(p.Port)
 	}
 	if p.Protocol != "" {
-		req.Protocol = censys.Pointer(p.Protocol)
+		// The API matches case, and every protocol name is in upper case.
+		req.Protocol = censys.Pointer(strings.ToUpper(p.Protocol))
 	}
 	if p.Transport != "" {
 		transport := operations.TransportProtocol(strings.ToLower(p.Transport))
 		if !validTransport(transport) {
 			return 0, fmt.Errorf("transport %q is not supported (want tcp, udp or quic)", p.Transport)
 		}
-		req.TransportProtocol = &transport
+		// Filtered below instead of in the request: the endpoint accepts only
+		// "tcp" but compares it with a stored "TCP", so it finds nothing.
 	}
 
 	for p.MaxPages == 0 || pages < p.MaxPages {
@@ -89,6 +91,9 @@ func (c *Client) ServiceHistory(ctx context.Context, p ServiceHistoryParams, fn 
 			return pages, fmt.Errorf("service history for %s: %w", host, errNoResult)
 		}
 		for _, r := range result.Ranges {
+			if p.Transport != "" && !strings.EqualFold(r.TransportProtocol, p.Transport) {
+				continue
+			}
 			if err := fn(r); err != nil {
 				return pages, err
 			}

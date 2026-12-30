@@ -73,6 +73,7 @@ func (c *Client) WebProperties(ctx context.Context, ids []string, at *time.Time)
 	return out, nil
 }
 
+// checkWebPropertyID rejects an ID without a hostname or a port.
 func checkWebPropertyID(id string) error {
 	host, port, ok := strings.Cut(id, ":")
 	if !ok || host == "" || port == "" {

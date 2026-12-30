@@ -74,15 +74,18 @@ func accountCommands() []command {
 		},
 		{
 			name:    "config",
-			args:    "show | path | set [--org ID] [--token-stdin] | clear --yes",
+			args:    "show | path | set [--org ID] [--token-stdin] | import FILE | clear --yes",
 			summary: "see where credentials come from, store them, or remove them",
 			register: func(fs *flag.FlagSet) {
 				fs.BoolVar(&tokenStdin, "token-stdin", false, "set: read the token from the first line of stdin")
 				fs.BoolVar(&yes, "yes", false, "clear: confirm removing the stored credentials")
 			},
 			local: func(env Env, g *globals, args []string) error {
-				if len(args) != 1 {
-					return fmt.Errorf("%w: config takes one of show, path, set, clear", ErrUsage)
+				if len(args) == 2 && args[0] == "import" {
+					return configImport(env, args[1])
+				}
+				if len(args) != 1 || args[0] == "import" {
+					return fmt.Errorf("%w: config takes one of show, path, set, import FILE, clear", ErrUsage)
 				}
 				switch args[0] {
 				case "show":
@@ -111,6 +114,22 @@ func accountCommands() []command {
 			},
 		},
 	}
+}
+
+// configImport stores the credentials found in a JSON file with token and org_id.
+func configImport(env Env, path string) error {
+	creds, err := config.LoadFile(path)
+	if err != nil {
+		return err
+	}
+	if err := creds.Validate(); err != nil {
+		return fmt.Errorf("%s: %w; it needs the keys token and, optionally, org_id", path, err)
+	}
+	if err := config.Save(creds); err != nil {
+		return err
+	}
+	_, _ = fmt.Fprintf(env.Msg, "[OK] credentials imported (file mode 0600); %s still holds a copy of the token\n", path)
+	return nil
 }
 
 // configShow reports where the credentials resolve from, never the token itself.

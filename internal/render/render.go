@@ -57,7 +57,7 @@ func FormatNames() string {
 }
 
 // hostColumns is the column order for host rows in Table and CSV output.
-var hostColumns = []string{"ip", "asn", "as_name", "country", "ports", "software", "cert_sha256", "jarm", "dns"}
+var hostColumns = []string{"ip", "asn", "as_name", "country", "country_code", "city", "ports", "software", "cert_sha256", "jarm", "dns"}
 
 // maxTabularDNSNames caps how many names go in the dns column. A busy host can
 // carry hundreds — 1.1.1.1 returns 100, over 3KB once joined — which makes a
@@ -108,7 +108,7 @@ func NewStream(w io.Writer, f Format) *Stream {
 
 // Host writes one host record.
 func (s *Stream) Host(rec censysx.HostRecord) error {
-	return s.Record(Record{Columns: hostColumns, Values: hostRow(rec), Doc: rec})
+	return s.Record(HostRecord(rec, false))
 }
 
 // Record writes one result. Tabular formats use Columns and Values, emitting the
@@ -215,7 +215,13 @@ func (s *Stream) writeRow(values []string) {
 		s.err = s.csv.Write(values)
 		return
 	}
-	s.write(strings.Join(values, "\t") + "\n")
+	// Banners and page titles come from strangers. An escape sequence in one
+	// must not reach the terminal, and a tab or newline would break the columns.
+	clean := make([]string, len(values))
+	for i, v := range values {
+		clean[i] = Printable(v)
+	}
+	s.write(strings.Join(clean, "\t") + "\n")
 }
 
 func upper(columns []string) []string {
@@ -279,6 +285,8 @@ func hostRow(rec censysx.HostRecord) []string {
 		asn,
 		rec.ASName,
 		rec.Country,
+		rec.CountryCode,
+		rec.City,
 		strings.Join(ports, ","),
 		strings.Join(products, "; "),
 		strings.Join(rec.CertHashes(), ","),

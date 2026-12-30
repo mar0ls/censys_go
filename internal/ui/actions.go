@@ -38,6 +38,7 @@ var exampleQueries = []string{
 	`host.services.jarm.fingerprint="07d14d16d21d21d07c42d41d00041d24"`,
 }
 
+// credits shows the balance and what was spent over the last usageWindowDays.
 func (u *UI) credits(ctx context.Context) error {
 	balance, err := u.client.Balance(ctx)
 	if err != nil {
@@ -72,6 +73,7 @@ func (u *UI) credits(ctx context.Context) error {
 	return nil
 }
 
+// search runs a query and offers pivots from the hosts it finds.
 func (u *UI) search(ctx context.Context) error {
 	u.infof("Example queries:")
 	for _, q := range exampleQueries {
@@ -92,17 +94,22 @@ func (u *UI) search(ctx context.Context) error {
 	}
 
 	stream := u.stream()
-	var records []censysx.HostRecord
+	var records []censysx.HostRecord // hosts only: they are what can be pivoted on
+	count := 0
 
 	err = u.client.SearchEach(ctx, censysx.SearchParams{Query: query}, maxPages, func(page censysx.SearchPage) error {
-		hosts := censysx.HostRecordsFromHits(page.Hits)
-		records = append(records, hosts...)
-		for _, rec := range hosts {
-			if err := stream.Host(rec); err != nil {
+		records = append(records, censysx.HostRecordsFromHits(page.Hits)...)
+		for _, hit := range page.Hits {
+			rec, known := render.Hit(hit, false)
+			if !known {
+				continue
+			}
+			if err := stream.Record(rec); err != nil {
 				return err
 			}
+			count++
 		}
-		u.infof("%d hits so far (%.0f match the query)", len(records), page.TotalHits)
+		u.infof("%d hits so far (%.0f match the query)", count, page.TotalHits)
 		return nil
 	})
 	if closeErr := stream.Close(); err == nil {
@@ -112,11 +119,14 @@ func (u *UI) search(ctx context.Context) error {
 		return err
 	}
 
-	if len(records) == 0 {
+	if count == 0 {
 		u.warnf("no results")
 		return nil
 	}
-	u.okf("%d hosts written", len(records))
+	u.okf("%d results written", count)
+	if len(records) == 0 {
+		return nil
+	}
 
 	return u.offerPivots(ctx, records)
 }
@@ -149,7 +159,7 @@ func (u *UI) offerPivots(ctx context.Context, records []censysx.HostRecord) erro
 
 	options := []string{"Nothing, return to menu"}
 	if len(ips) > 0 {
-		options = append(options, fmt.Sprintf("Bulk view %d hosts (%d credits)", len(ips), len(ips)))
+		options = append(options, fmt.Sprintf("Bulk view %d hosts (%d credits)", len(ips), u.client.HostsCost(len(ips), censysx.HostLookup{})))
 	}
 	if len(certs) > 0 {
 		options = append(options, "Search other hosts sharing a certificate")
@@ -216,6 +226,7 @@ func (u *UI) runPivot(ctx context.Context, field, value string) error {
 	return nil
 }
 
+// host shows one host.
 func (u *UI) host(ctx context.Context) error {
 	id, err := u.askRequired("IP address: ")
 	if err != nil {
@@ -234,6 +245,7 @@ func (u *UI) host(ctx context.Context) error {
 	return stream.Close()
 }
 
+// bulk asks where the targets come from and fetches them all.
 func (u *UI) bulk(ctx context.Context) error {
 	source := promptui.Select{
 		Label:  "Input",
@@ -285,12 +297,10 @@ func (u *UI) bulkTargets(idx int) ([]string, []error, error) {
 	return targets, errs, nil
 }
 
-// bulkFetch retrieves hosts through the batch endpoint, showing a progress bar
-// on the message stream. The operator confirms first because every host costs a
-// credit whether or not Censys has a record for it.
+// bulkFetch retrieves hosts the cheapest way available, showing a progress bar
+// on the message stream. The operator confirms the price first.
 func (u *UI) bulkFetch(ctx context.Context, targets []string) error {
-	batches := (len(targets) + censysx.MaxBatchSize - 1) / censysx.MaxBatchSize
-	u.infof("%d hosts to fetch in %d request(s), 1 credit each", len(targets), batches)
+	u.infof("%d hosts to fetch for %d credit(s)", len(targets), u.client.HostsCost(len(targets), censysx.HostLookup{}))
 
 	proceed, err := u.confirm("Continue?", false)
 	if err != nil || !proceed {
@@ -308,7 +318,7 @@ func (u *UI) bulkFetch(ctx context.Context, targets []string) error {
 
 	stream := u.stream()
 	passive := 0
-	found, missing, err := u.client.HostsEach(ctx, targets, nil, func(host components.Host) error {
+	found, missing, err := u.client.FindHosts(ctx, targets, censysx.HostLookup{}, func(host components.Host) error {
 		_ = bar.Add(1)
 		rec := censysx.NewHostRecord(&host)
 		if !rec.Scanned() {
@@ -329,7 +339,11 @@ func (u *UI) bulkFetch(ctx context.Context, targets []string) error {
 		return err
 	}
 
-	u.okf("%d hosts written, %d not present in Censys", found, missing)
+	if u.client.SearchesHosts(len(targets), nil) {
+		u.okf("%d hosts written, %d left out for having no scanned services", found, missing)
+	} else {
+		u.okf("%d hosts written, %d not present in Censys", found, missing)
+	}
 	if passive > 0 {
 		u.warnf("%d of %d have no scanned services", passive, found)
 	}
@@ -489,6 +503,7 @@ func (u *UI) timeline(ctx context.Context) error {
 	return nil
 }
 
+// aggregate buckets a query by one field.
 func (u *UI) aggregate(ctx context.Context) error {
 	query, err := u.askRequired("Censys query: ")
 	if err != nil {
@@ -526,6 +541,7 @@ func (u *UI) aggregate(ctx context.Context) error {
 	return nil
 }
 
+// certificate looks one certificate up by fingerprint.
 func (u *UI) certificate(ctx context.Context) error {
 	fingerprint, err := u.askRequired("SHA-256 fingerprint (64 hex characters): ")
 	if err != nil {
@@ -545,6 +561,7 @@ func (u *UI) certificate(ctx context.Context) error {
 	return stream.Close()
 }
 
+// chooseFormat changes the output format for the rest of the session.
 func (u *UI) chooseFormat(context.Context) error {
 	items := make([]string, len(render.Formats))
 	for i, f := range render.Formats {
@@ -561,6 +578,7 @@ func (u *UI) chooseFormat(context.Context) error {
 	return nil
 }
 
+// configure prompts for credentials.
 func (u *UI) configure(context.Context) error {
 	orgPrompt := promptui.Prompt{Label: "Organization ID", Stdout: nopCloser{u.msg}}
 	orgID, err := orgPrompt.Run()
@@ -573,7 +591,12 @@ func (u *UI) configure(context.Context) error {
 		return nil
 	}
 
-	creds := config.Credentials{OrgID: strings.TrimSpace(orgID), Token: strings.TrimSpace(token)}
+	return u.useCredentials(config.Credentials{OrgID: strings.TrimSpace(orgID), Token: strings.TrimSpace(token)})
+}
+
+// useCredentials switches the session to creds, storing them if the operator
+// agrees.
+func (u *UI) useCredentials(creds config.Credentials) error {
 	if err := creds.Validate(); err != nil {
 		return err
 	}

@@ -6,10 +6,12 @@ import (
 	"encoding/csv"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -152,7 +154,7 @@ func TestSearchWritesNDJSONToStdoutOnly(t *testing.T) {
 	if strings.Contains(stdout, "[OK]") || strings.Contains(stdout, "[**]") {
 		t.Errorf("status messages leaked into stdout:\n%s", stdout)
 	}
-	if !strings.Contains(stderr, "[OK] 2 hosts written") {
+	if !strings.Contains(stderr, "[OK] 2 results written") {
 		t.Errorf("stderr missing the summary:\n%s", stderr)
 	}
 }
@@ -194,10 +196,10 @@ func TestHostReadsTargetsFromStdin(t *testing.T) {
 	}
 }
 
-// A CIDR expands into targets, but they still travel in a single batch request.
-func TestHostExpandsCIDRArgumentIntoOneBatch(t *testing.T) {
+// A CIDR expands into targets, but one search still fetches them all.
+func TestHostExpandsCIDRArgumentIntoOneSearch(t *testing.T) {
 	api, paths := stubAPI(t, map[string]any{
-		"/v3/global/asset/host": hostsBody("203.0.113.0", "203.0.113.1"),
+		"/v3/global/search/query": searchBody([]string{"203.0.113.0", "203.0.113.1"}, ""),
 	})
 
 	stdout, stderr, err := runCLI(t, api, "", "host", "203.0.113.0/31")
@@ -218,7 +220,7 @@ func TestHostReportsAbsentHosts(t *testing.T) {
 		"/v3/global/asset/host": hostsBody("198.51.100.2"),
 	})
 
-	stdout, stderr, err := runCLI(t, api, "", "host", "198.51.100.1", "198.51.100.2")
+	stdout, stderr, err := runCLI(t, api, "", "host", "198.51.100.1", "198.51.100.2", "--at", "2026-01-01")
 	if err != nil {
 		t.Fatalf("Run: %v\nstderr: %s", err, stderr)
 	}
@@ -227,6 +229,70 @@ func TestHostReportsAbsentHosts(t *testing.T) {
 	}
 	if !strings.Contains(stderr, "1 hosts written, 1 not present in Censys") {
 		t.Errorf("stderr missing the tally:\n%s", stderr)
+	}
+}
+
+// A list leaves out addresses without scanned services, and says so; --unscanned
+// pays to look them up.
+func TestHostUnscannedAddresses(t *testing.T) {
+	api, paths := stubAPI(t, map[string]any{
+		"/v3/global/search/query": searchBody([]string{"198.51.100.1"}, ""),
+		"/v3/global/asset/host":   hostsBody("198.51.100.2"),
+	})
+	args := []string{"host", "198.51.100.1", "198.51.100.2", "198.51.100.3"}
+
+	stdout, stderr, err := runCLI(t, api, "", args...)
+	if err != nil || strings.Count(stdout, "\n") != 1 || len(*paths) != 1 {
+		t.Errorf("err = %v, requests = %v\n%s", err, *paths, stdout)
+	}
+	for _, want := range []string{"3 hosts to fetch for 1 credit(s)", "2 of 3 have no scanned services and were left out; --unscanned"} {
+		if !strings.Contains(stderr, want) {
+			t.Errorf("stderr lacks %q:\n%s", want, stderr)
+		}
+	}
+
+	stdout, stderr, err = runCLI(t, api, "", append(args, "--unscanned")...)
+	if err != nil || strings.Count(stdout, "\n") != 2 {
+		t.Errorf("err = %v\n%s", err, stdout)
+	}
+	if !strings.Contains(stderr, "plus 1 for each address") || !strings.Contains(stderr, "2 hosts written, 1 not present") {
+		t.Errorf("stderr:\n%s", stderr)
+	}
+}
+
+// The balance costs an extra request, so only a person at a terminal sees it.
+func TestBalanceFollowsACommandThatSpends(t *testing.T) {
+	const credits = "/v3/accounts/organizations/test-org/credits"
+	routes := map[string]any{
+		"/v3/global/search/query": searchBody([]string{"198.51.100.1"}, ""),
+		credits:                   map[string]any{"result": map[string]any{"balance": 299401}},
+	}
+	was := isTerminal
+	t.Cleanup(func() { isTerminal = was })
+	for _, c := range []struct {
+		name     string
+		terminal bool
+		args     []string
+		want     bool
+	}{
+		{"terminal", true, []string{"search", "x"}, true},
+		{"quiet", true, []string{"search", "x", "--quiet"}, false},
+		{"piped", false, []string{"search", "x"}, false},
+		{"failed", true, []string{"host", "198.51.100.1"}, false},
+	} {
+		isTerminal = func(io.Writer) bool { return c.terminal }
+		api, paths := stubAPI(t, routes)
+		_, stderr, _ := runCLI(t, api, "", c.args...)
+		if got := strings.Contains(stderr, "299,401 credits left"); got != c.want || slices.Contains(*paths, credits) != c.want {
+			t.Errorf("%s: shown = %v, requests = %v\n%s", c.name, got, *paths, stderr)
+		}
+	}
+
+	isTerminal = func(io.Writer) bool { return true }
+	delete(routes, credits)
+	api, _ := stubAPI(t, routes)
+	if _, stderr, err := runCLI(t, api, "", "search", "x"); err != nil || strings.Contains(stderr, "credits left") {
+		t.Errorf("an unreadable balance must not matter: %v\n%s", err, stderr)
 	}
 }
 

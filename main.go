@@ -29,6 +29,7 @@ func main() {
 	os.Exit(run())
 }
 
+// run executes the command line and returns the exit status.
 func run() int {
 	// A single Ctrl+C cancels in-flight work so partial results still get
 	// written; a second one is left to the runtime to abort hard.

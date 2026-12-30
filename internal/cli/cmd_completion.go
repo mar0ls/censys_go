@@ -86,6 +86,17 @@ _censys_go() {
 			*) cmd="${COMP_WORDS[i]}"; break ;;
 		esac
 	done
+	case "${COMP_WORDS[COMP_CWORD-1]}" in
+		--field|--fields)
+			# A list is completed after its last comma.
+			local chosen=""
+			[[ "$cur" == *,* ]] && chosen="${cur%%,*},"
+			COMPREPLY=( $(compgen -P "$chosen" -W "$(censys_go fields 2>/dev/null)" -- "${cur##*,}") )
+			return ;;
+		-f|--output)
+			COMPREPLY=( $(compgen -f -- "$cur") )
+			return ;;
+	esac
 	if [[ -z "$cmd" && "$cur" != -* ]]; then
 		COMPREPLY=( $(compgen -W %q -- "$cur") )
 		return
@@ -102,7 +113,17 @@ func fishCompletion(cmds []command) string {
 	quote := func(s string) string { return "'" + strings.ReplaceAll(s, "'", `\'`) + "'" }
 
 	var b strings.Builder
-	b.WriteString("# censys_go fish completion\ncomplete -c censys_go -f\n")
+	b.WriteString(`# censys_go fish completion
+complete -c censys_go -f
+
+# Field names, completed after the last comma of a list.
+function __censys_go_fields
+	set -l token (commandline -ct | string replace -r -- '^--fields?=' '')
+	set -l chosen (string match -r -- '^.*,' "$token")
+	censys_go fields 2>/dev/null | string replace -r -- '^' "$chosen"
+end
+
+`)
 	for i := range cmds {
 		cmd := &cmds[i]
 		fmt.Fprintf(&b, "complete -c censys_go -n __fish_use_subcommand -a %s -d %s\n", cmd.name, quote(cmd.summary))
@@ -112,7 +133,14 @@ func fishCompletion(cmds []command) string {
 			if len(long) == 1 {
 				flagKind = "-s"
 			}
-			fmt.Fprintf(&b, "complete -c censys_go -n '__fish_seen_subcommand_from %s' %s %s\n", cmd.name, flagKind, long)
+			values := ""
+			switch long {
+			case "f", "output":
+				values = " -r -F" // a file
+			case "field", "fields":
+				values = " -x -a '(__censys_go_fields)'"
+			}
+			fmt.Fprintf(&b, "complete -c censys_go -n '__fish_seen_subcommand_from %s' %s %s%s\n", cmd.name, flagKind, long, values)
 		}
 	}
 	return b.String()

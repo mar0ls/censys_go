@@ -15,3 +15,6 @@ results/
 
 
 org-check-out/
+
+# local credentials
+/config.json

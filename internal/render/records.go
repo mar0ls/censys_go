@@ -41,7 +41,7 @@ func Observation(r components.HostObservationRange) Record {
 
 // certColumns is the column order for certificate rows.
 var certColumns = []string{
-	"fingerprint_sha256", "subject_cn", "subject_org", "issuer_cn",
+	"fingerprint_sha256", "subject_cn", "subject_org", "subject_country", "issuer_cn",
 	"not_before", "not_after", "self_signed", "seen_in_scan", "ja4x", "names",
 }
 
@@ -55,15 +55,16 @@ func Certificate(c *components.Certificate) Record {
 	}
 
 	var (
-		subjectCN, subjectOrg, issuerCN string
-		notBefore, notAfter, ja4x       string
-		selfSigned                      string
+		subjectCN, subjectOrg, country, issuerCN string
+		notBefore, notAfter, ja4x                string
+		selfSigned                               string
 	)
 
 	if parsed := c.GetParsed(); parsed != nil {
 		if subject := parsed.GetSubject(); subject != nil {
 			subjectCN = strings.Join(subject.GetCommonName(), ",")
 			subjectOrg = strings.Join(subject.GetOrganization(), ",")
+			country = strings.Join(subject.GetCountry(), ",")
 		}
 		if issuer := parsed.GetIssuer(); issuer != nil {
 			issuerCN = strings.Join(issuer.GetCommonName(), ",")
@@ -89,6 +90,7 @@ func Certificate(c *components.Certificate) Record {
 			derefString(c.GetFingerprintSha256()),
 			subjectCN,
 			subjectOrg,
+			country,
 			issuerCN,
 			notBefore,
 			notAfter,
@@ -116,6 +118,16 @@ func Bucket(field string, b components.SearchAggregateResponseBucket) Record {
 		Values:  []string{field, b.Key, strconv.FormatInt(b.Count, 10)},
 		Doc:     map[string]any{"field": field, "key": b.Key, "count": b.Count},
 	}
+}
+
+// Thousands writes n with separators, as in 299,401.
+func Thousands(n int64) string {
+	s := strconv.FormatInt(n, 10)
+	first := len(s) - len(strings.TrimPrefix(s, "-")) // past the sign
+	for at := len(s) - 3; at > first; at -= 3 {
+		s = s[:at] + "," + s[at:]
+	}
+	return s
 }
 
 // balanceColumns is the column order for a credit balance row.
@@ -292,6 +304,49 @@ func Scan(s *components.TrackedScan) Record {
 		Columns: []string{"scan_id", "completed", "created", "latest_task"},
 		Values:  []string{derefString(s.TrackedScanID), done, derefString(s.CreateTime), task},
 		Doc:     s,
+	}
+}
+
+// Hit renders one search hit, whichever kind of asset it is, and reports false
+// for a kind this version does not know. With full set, the JSON document of a
+// host is the complete record instead of the flattened one.
+func Hit(hit components.SearchQueryHit, full bool) (Record, bool) {
+	switch {
+	case hit.HostV1 != nil:
+		return HostRecord(censysx.NewHostRecord(&hit.HostV1.Resource), full), true
+	case hit.CertificateV1 != nil:
+		return Certificate(&hit.CertificateV1.Resource), true
+	case hit.WebpropertyV1 != nil:
+		return WebProperty(&hit.WebpropertyV1.Resource), true
+	}
+	return Record{}, false
+}
+
+// HostRecord renders one host. With full set, the JSON document is the record
+// as the API sent it rather than the flattened summary.
+func HostRecord(rec censysx.HostRecord, full bool) Record {
+	r := Record{Columns: hostColumns, Values: hostRow(rec), Doc: rec}
+	if full && rec.Raw != nil {
+		r.Doc = rec.Raw
+	}
+	return r
+}
+
+// Subdomain renders one discovered name with the datasets it was seen in.
+func Subdomain(d censysx.Subdomain) Record {
+	return Record{
+		Columns: []string{"name", "sources"},
+		Values:  []string{d.Name, strings.Join(d.Sources, ",")},
+		Doc:     d,
+	}
+}
+
+// Exposure renders one service judged by the hnri command.
+func Exposure(e censysx.Exposure) Record {
+	return Record{
+		Columns: []string{"risk", "port", "transport", "protocol", "software", "reason"},
+		Values:  []string{e.Risk, strconv.Itoa(e.Port), e.Transport, e.Protocol, e.Software, e.Reason},
+		Doc:     e,
 	}
 }
 

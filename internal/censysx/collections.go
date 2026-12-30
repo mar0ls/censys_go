@@ -27,6 +27,7 @@ type CollectionParams struct {
 	Privacy     string
 }
 
+// checkUID trims a collection ID and rejects an empty one.
 func checkUID(uid string) (string, error) {
 	uid = strings.TrimSpace(uid)
 	if uid == "" {
@@ -35,6 +36,8 @@ func checkUID(uid string) (string, error) {
 	return uid, nil
 }
 
+// normalizeChoice lower-cases value and checks it against the allowed ones; kind
+// names it in the error.
 func normalizeChoice(kind, value string, allowed []string) (string, error) {
 	v := strings.ToLower(strings.TrimSpace(value))
 	for _, a := range allowed {

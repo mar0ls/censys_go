@@ -17,20 +17,59 @@ import (
 // model carries. Note the certificate digest: the docs name
 // host.services.cert.fingerprint_sha256 as the field to pivot on, and the
 // flattener reads it from the same place.
+//
+// Only leaf fields work: asking for an object such as host.services.software
+// is accepted, but the API answers with empty objects. A query can match hosts,
+// certificates and web properties alike, so the set covers all three.
 var DefaultSearchFields = []string{
 	"host.ip",
 	"host.dns.names",
 	"host.location.country",
+	"host.location.country_code",
 	"host.location.city",
 	"host.autonomous_system.name",
 	"host.autonomous_system.asn",
 	"host.services.port",
 	"host.services.protocol",
 	"host.services.transport_protocol",
-	"host.services.software",
+	"host.services.software.vendor",
+	"host.services.software.product",
+	"host.services.software.version",
+	"host.services.software.update",
 	"host.services.cert.fingerprint_sha256",
 	"host.services.jarm.fingerprint",
+	"host.services.tls.ja3s",
+	"host.services.tls.ja4s",
+	"host.services.banner_hash_sha256",
+
+	"cert.fingerprint_sha256",
+	"cert.names",
+	"cert.parsed.subject.common_name",
+	"cert.parsed.subject.organization",
+	"cert.parsed.subject.country",
+	"cert.parsed.issuer.common_name",
+	"cert.parsed.validity_period.not_before",
+	"cert.parsed.validity_period.not_after",
+	"cert.parsed.signature.self_signed",
+	"cert.parsed.ja4x",
+	"cert.ever_seen_in_scan",
+
+	"web.hostname",
+	"web.port",
+	"web.scan_time",
+	"web.software.vendor",
+	"web.software.product",
+	"web.software.version",
+	"web.software.update",
+	"web.labels.value",
+	"web.cert.fingerprint_sha256",
+	"web.jarm.fingerprint",
+	"web.vulns.id",
 }
+
+// MaxSearchPageSize is the most results the API returns per page; it silently
+// caps larger requests.
+const MaxSearchPageSize = 100
 
 // SearchParams describes one search request.
 type SearchParams struct {

@@ -19,6 +19,8 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"github.com/mattn/go-isatty"
+
 	"github.com/mar0ls/censys_go/internal/censysx"
 	"github.com/mar0ls/censys_go/internal/config"
 	"github.com/mar0ls/censys_go/internal/render"
@@ -154,9 +156,38 @@ func Run(ctx context.Context, env Env, args []string) error {
 	if err != nil {
 		return err
 	}
-	defer cleanup()
+	err = cmd.run(ctx, sess, fs.Args())
+	if err == nil && spends[name] && !g.quiet && isTerminal(env.Msg) {
+		sess.reportBalance(ctx)
+	}
+	if closeErr := cleanup(err); err == nil {
+		err = closeErr
+	}
+	return err
+}
 
-	return cmd.run(ctx, sess, fs.Args())
+// spends names the commands that cost standard credits, after which the balance is
+// worth showing.
+var spends = map[string]bool{
+	"search": true, "aggregate": true, "host": true, "view": true, "subdomains": true, "hnri": true,
+	"cert": true, "webprop": true, "cert-hosts": true, "rescan": true,
+}
+
+// isTerminal reports whether a person is likely to be reading w. The balance
+// takes an extra request, which a script should not be made to wait for.
+var isTerminal = func(w io.Writer) bool {
+	f, ok := w.(*os.File)
+	return ok && isatty.IsTerminal(f.Fd())
+}
+
+// reportBalance shows the credits left. The command has already succeeded, so a
+// balance that cannot be read is left out rather than reported.
+func (s *session) reportBalance(ctx context.Context) {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	if b, err := s.client.Balance(ctx); err == nil {
+		s.infof("%s credits left; what this run cost can take a few seconds to show", render.Thousands(b.Credits))
+	}
 }
 
 func withDefaults(env Env) Env {
@@ -232,8 +263,9 @@ type session struct {
 }
 
 // newSession resolves credentials, builds the client, and opens the output
-// sink. The returned cleanup closes the sink if it is a file.
-func newSession(env Env, g *globals) (*session, func(), error) {
+// sink. The returned cleanup finishes the sink; pass it the
+// command's error, and check its own, since a full disk can show up only there.
+func newSession(env Env, g *globals) (*session, func(error) error, error) {
 	format, err := render.ParseFormat(g.format)
 	if err != nil {
 		return nil, nil, fmt.Errorf("%w: %v", ErrUsage, err)
@@ -254,14 +286,14 @@ func newSession(env Env, g *globals) (*session, func(), error) {
 	}
 
 	out := env.Out
-	cleanup := func() {}
+	cleanup := func(error) error { return nil }
 	if g.output != "" && g.output != "-" {
-		f, err := os.Create(g.output) // #nosec G304 -- the path is supplied by the operator running the tool
+		f, err := openOutput(g.output) // #nosec G304 -- the path is supplied by the operator running the tool
 		if err != nil {
 			return nil, nil, fmt.Errorf("opening %s: %w", g.output, err)
 		}
 		out = f
-		cleanup = func() { _ = f.Close() }
+		cleanup = f.finish
 	}
 
 	if warn := insecureEndpoint(g.apiURL); warn != "" {

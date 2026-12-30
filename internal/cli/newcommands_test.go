@@ -178,7 +178,7 @@ func TestServiceHistorySendsFilters(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Run: %v\n%s", err, stderr)
 	}
-	for _, want := range []string{"port=8443", "protocol=http", "transport_protocol=tcp", "start_time=2026-01-01T00%3A00%3A00Z"} {
+	for _, want := range []string{"port=8443", "protocol=HTTP", "start_time=2026-01-01T00%3A00%3A00Z"} {
 		if !strings.Contains(query, want) {
 			t.Errorf("query %q missing %q", query, want)
 		}
@@ -224,8 +224,8 @@ func TestRescanSendsTheRightTargetShape(t *testing.T) {
 		args []string
 		want string
 	}{
-		{"service", []string{"rescan", "198.51.100.1:443", "--protocol", "HTTP"},
-			`{"target":{"service_id":{"ip":"198.51.100.1","port":443,"protocol":"http","transport_protocol":"tcp"}}}`},
+		{"service", []string{"rescan", "198.51.100.1:443", "--protocol", "http"},
+			`{"target":{"service_id":{"ip":"198.51.100.1","port":443,"protocol":"HTTP","transport_protocol":"tcp"}}}`},
 		{"web origin", []string{"rescan", "example.test:8443"},
 			`{"target":{"web_origin":{"hostname":"example.test","port":8443}}}`},
 	}

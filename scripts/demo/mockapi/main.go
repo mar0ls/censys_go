@@ -12,8 +12,10 @@ package main
 import (
 	"encoding/json"
 	"flag"
+	"fmt"
 	"log"
 	"net/http"
+	"sort"
 	"strings"
 	"sync/atomic"
 )
@@ -45,7 +47,7 @@ func (h fleetHost) resource() map[string]any {
 	return map[string]any{
 		"ip":                h.ip,
 		"autonomous_system": map[string]any{"asn": h.asn, "name": h.asName},
-		"location":          map[string]any{"country": h.country, "city": h.city},
+		"location":          map[string]any{"country": h.country, "country_code": countryCodes[h.country], "city": h.city},
 		"dns":               map[string]any{"names": []string{h.name}},
 		"services": []any{map[string]any{
 			"port": 9001, "protocol": "UNKNOWN", "transport_protocol": "tcp",
@@ -53,6 +55,74 @@ func (h fleetHost) resource() map[string]any {
 			"cert":     map[string]any{"fingerprint_sha256": certFingerprint},
 			"jarm":     map[string]any{"fingerprint": "07d14d16d21d21d00042d43d000000aa99ce74e2c6d013c745aa52b5cc042d"},
 		}},
+	}
+}
+
+// countryCodes are the ISO codes of the countries used below.
+var countryCodes = map[string]string{
+	"Netherlands": "NL", "Germany": "DE", "Poland": "PL", "France": "FR", "Sweden": "SE", "Spain": "ES",
+}
+
+// subdomains are the names the aggregations behind the subdomains command find.
+var subdomains = map[string][]string{
+	"host.dns.names": {"mail.example.test", "vpn.example.test", "www.example.test"},
+	"web.hostname":   {"www.example.test", "shop.example.test", "admin.example.test"},
+}
+
+// exposedIP is the address the hnri demo looks up.
+const exposedIP = "203.0.113.77"
+
+var exposedHost = map[string]any{
+	"ip": exposedIP,
+	"services": []any{
+		map[string]any{"port": 443, "protocol": "HTTP", "transport_protocol": "tcp", "software": []any{map[string]any{"vendor": "f5", "product": "nginx", "version": "1.24.0"}}},
+		map[string]any{"port": 3389, "protocol": "RDP", "transport_protocol": "tcp"},
+		map[string]any{"port": 6379, "protocol": "REDIS", "transport_protocol": "tcp", "software": []any{map[string]any{"vendor": "redis", "product": "redis", "version": "6.0.16"}}},
+	},
+}
+
+// estate is the variety behind the explorer demo: network, place, web server
+// and OpenSSH version. estateHost turns an index into a complete host.
+var estate = []struct {
+	asn                        int
+	asName, country, city      string
+	web, webVersion, sshNumber string
+}{
+	{64500, "EXAMPLE-NET-1", "Netherlands", "Amsterdam", "nginx", "1.24.0", "9.6"},
+	{64500, "EXAMPLE-NET-1", "Netherlands", "Rotterdam", "nginx", "1.18.0", "8.9"},
+	{64511, "DEMO-HOSTING", "Germany", "Frankfurt", "http_server", "2.4.58", "9.6"},
+	{64511, "DEMO-HOSTING", "Germany", "Berlin", "caddy", "", "9.2"},
+	{64502, "SAMPLE-CLOUD", "Poland", "Warsaw", "nginx", "1.26.1", "9.9"},
+	{64502, "SAMPLE-CLOUD", "Poland", "Gdansk", "http_server", "2.4.41", "8.2"},
+	{64502, "SAMPLE-CLOUD", "Poland", "Krakow", "", "", "7.4"},
+	{64505, "TEST-TELECOM", "France", "Paris", "nginx", "1.22.1", "9.2"},
+	{64505, "TEST-TELECOM", "France", "Lyon", "lighttpd", "1.4.69", "8.4"},
+	{64509, "DOCS-UNIVERSITY", "Sweden", "Uppsala", "http_server", "2.4.62", "9.6"},
+	{64509, "DOCS-UNIVERSITY", "Sweden", "Lund", "", "", "8.0"},
+	{64510, "RFC-NETWORKS", "Spain", "Madrid", "nginx", "1.24.0", "9.3"},
+}
+
+func estateHost(i int) map[string]any {
+	e := estate[i%len(estate)]
+	services := []any{map[string]any{
+		"port": 22, "protocol": "SSH", "transport_protocol": "tcp", "scan_time": "2026-05-19T06:12:00Z",
+		"banner":   "SSH-2.0-OpenSSH_" + e.sshNumber,
+		"software": []any{map[string]any{"vendor": "openbsd", "product": "openssh", "version": e.sshNumber}},
+	}}
+	if e.web != "" {
+		services = append(services, map[string]any{
+			"port": 443, "protocol": "HTTP", "transport_protocol": "tcp", "scan_time": "2026-05-19T07:40:00Z",
+			"software": []any{map[string]any{"product": e.web, "version": e.webVersion}},
+			"cert":     map[string]any{"fingerprint_sha256": certFingerprint, "names": []string{fmt.Sprintf("srv-%02d.example.test", i+1)}},
+		})
+	}
+	return map[string]any{
+		"ip":                fmt.Sprintf("192.0.2.%d", 10+7*i),
+		"service_count":     len(services),
+		"autonomous_system": map[string]any{"asn": e.asn, "name": e.asName, "bgp_prefix": "192.0.2.0/24"},
+		"location":          map[string]any{"country": e.country, "country_code": countryCodes[e.country], "city": e.city},
+		"dns":               map[string]any{"names": []string{fmt.Sprintf("srv-%02d.example.test", i+1)}},
+		"services":          services,
 	}
 }
 
@@ -68,15 +138,81 @@ func main() {
 		_ = json.NewEncoder(w).Encode(map[string]any{"result": result})
 	}
 
-	mux.HandleFunc("/v3/global/search/query", func(w http.ResponseWriter, _ *http.Request) {
-		hits := make([]any, 0, len(fleet))
+	mux.HandleFunc("/v3/global/search/query", func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Query string `json:"query"`
+			Token string `json:"page_token"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		var hits []any
+		switch {
+		case strings.HasPrefix(body.Query, "cert."):
+			hits = append(hits, map[string]any{"certificate_v1": map[string]any{"resource": map[string]any{
+				"fingerprint_sha256": certFingerprint,
+				"names":              []string{"*.example.test", "vpn.example.test", "staging.example.test"},
+			}}})
+			reply(w, plainMedia, map[string]any{"hits": hits, "total_hits": 1})
+			return
+		case strings.Contains(body.Query, "banner="):
+			// The pivot in the explorer demo: the hosts sharing one banner.
+			for i := range 2 * len(estate) {
+				h := estateHost(i)
+				banner := h["services"].([]any)[0].(map[string]any)["banner"].(string)
+				if strings.Contains(body.Query, banner) {
+					hits = append(hits, map[string]any{"host_v1": map[string]any{"resource": h}})
+				}
+			}
+			reply(w, plainMedia, map[string]any{"hits": hits, "total_hits": len(hits)})
+			return
+		case strings.Contains(body.Query, "openssh"):
+			// Two pages, so that the explorer has something left to load.
+			next, offset := "page-2", 0
+			if body.Token != "" {
+				next, offset = "", len(estate)
+			}
+			for i := range estate {
+				hits = append(hits, map[string]any{"host_v1": map[string]any{"resource": estateHost(offset + i)}})
+			}
+			reply(w, plainMedia, map[string]any{"hits": hits, "total_hits": 2 * len(estate), "next_page_token": next})
+			return
+		}
 		for _, h := range fleet {
 			hits = append(hits, map[string]any{"host_v1": map[string]any{"resource": h.resource()}})
 		}
 		reply(w, plainMedia, map[string]any{"hits": hits, "total_hits": len(fleet)})
 	})
 
-	mux.HandleFunc("/v3/global/search/aggregate", func(w http.ResponseWriter, _ *http.Request) {
+	mux.HandleFunc("/v3/global/search/aggregate", func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Query string `json:"query"`
+			Field string `json:"field"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		if names := subdomains[body.Field]; names != nil {
+			buckets := make([]any, 0, len(names))
+			for _, name := range names {
+				buckets = append(buckets, map[string]any{"key": name, "count": 1})
+			}
+			reply(w, plainMedia, map[string]any{"total_count": len(names), "buckets": buckets})
+			return
+		}
+		if strings.Contains(body.Query, "openssh") {
+			counts := map[string]int{}
+			var order []string
+			for _, e := range estate {
+				if counts[e.country] == 0 {
+					order = append(order, e.country)
+				}
+				counts[e.country] += 2 // both pages
+			}
+			sort.SliceStable(order, func(i, j int) bool { return counts[order[i]] > counts[order[j]] })
+			buckets := make([]any, 0, len(order))
+			for _, country := range order {
+				buckets = append(buckets, map[string]any{"key": country, "count": counts[country]})
+			}
+			reply(w, plainMedia, map[string]any{"total_count": 2 * len(estate), "buckets": buckets})
+			return
+		}
 		reply(w, plainMedia, map[string]any{
 			"total_count": len(fleet),
 			"buckets": []any{
@@ -84,6 +220,14 @@ func main() {
 				map[string]any{"key": "Germany", "count": 2},
 			},
 		})
+	})
+
+	mux.HandleFunc("/v3/accounts/organizations/", func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasSuffix(r.URL.Path, "/credits") {
+			http.NotFound(w, r)
+			return
+		}
+		reply(w, plainMedia, map[string]any{"balance": 48250})
 	})
 
 	mux.HandleFunc("/v3/global/asset/host", func(w http.ResponseWriter, _ *http.Request) {
@@ -116,7 +260,7 @@ func main() {
 		reply(w, enrichMedia, map[string]any{"resource": map[string]any{
 			"ip":                h.ip,
 			"autonomous_system": map[string]any{"asn": h.asn, "name": h.asName},
-			"location":          map[string]any{"country": h.country, "city": h.city},
+			"location":          map[string]any{"country": h.country, "country_code": countryCodes[h.country], "city": h.city},
 			"labels":            []any{map[string]any{"value": "c2"}, map[string]any{"value": "cobalt-strike"}},
 			"services":          []any{map[string]any{"port": 9001, "protocol": "UNKNOWN"}},
 			"reputation":        map[string]any{"label": "malicious", "score_level": "high"},
@@ -155,6 +299,10 @@ func main() {
 			// A single host. A snapshot older than the fleet's last change has
 			// no 9001 service yet, which is what host-diff demonstrates.
 			ip := strings.TrimPrefix(r.URL.Path, "/v3/global/asset/host/")
+			if ip == exposedIP {
+				reply(w, hostMedia, map[string]any{"resource": exposedHost})
+				return
+			}
 			for _, h := range fleet {
 				if h.ip != ip {
 					continue

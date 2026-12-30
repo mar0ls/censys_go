@@ -24,7 +24,7 @@ type RescanTarget struct {
 	Host string
 	Port int
 
-	// Protocol and Transport describe a service on an IP address ("http",
+	// Protocol and Transport describe a service on an IP address ("HTTP",
 	// "tcp"). They are required for an address and ignored for a hostname.
 	Protocol  string
 	Transport string
@@ -51,7 +51,7 @@ func ParseRescanTarget(spec, protocol, transport string) (RescanTarget, error) {
 		if transport == "" {
 			transport = "tcp"
 		}
-		t.Protocol = strings.ToLower(protocol)
+		t.Protocol = strings.ToUpper(protocol) // the API matches case
 		t.Transport = strings.ToLower(transport)
 	}
 	return t, nil

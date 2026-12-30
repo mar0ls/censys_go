@@ -34,7 +34,10 @@ func commands() []command {
 		port       int
 		protocol   string
 		noBatch    bool
+		unscanned  bool
 		collection string
+		openWeb    bool
+		full       bool
 
 		transport   string
 		recordTypes string
@@ -46,13 +49,16 @@ func commands() []command {
 	core := []command{
 		{
 			name:    "search",
-			args:    "-q QUERY [--pages N]",
-			summary: "run a CenQL query and stream matching hosts",
+			args:    "QUERY [--pages N] [--fields F,..]",
+			summary: "run a CenQL query and stream matching hosts, certificates and web properties",
 			register: func(fs *flag.FlagSet) {
 				fs.StringVar(&query, "q", "", "CenQL query (required)")
 				fs.IntVar(&pages, "pages", 1, "pages to fetch, 0 for every page")
-				fs.IntVar(&pageSize, "page-size", 0, "results per page, 0 for the client default")
-				fs.BoolVar(&allFields, "all-fields", false, "return complete records instead of the default field subset")
+				fs.IntVar(&pageSize, "page-size", 0, "results per page, at most 100 (0 for the maximum)")
+				fs.BoolVar(&allFields, "full", false, "write complete records, as view does for one asset; costs no more than the default")
+				fs.BoolVar(&allFields, "all-fields", false, "same as --full")
+				fs.StringVar(&fieldList, "fields", "", "comma-separated CenQL fields to return, which also become the table and csv columns")
+				fs.BoolVar(&openWeb, "open", false, "open the query in the browser instead of running it")
 				fs.StringVar(&collection, "collection", "", "search only the assets in this collection ID")
 			},
 			run: func(ctx context.Context, s *session, args []string) error {
@@ -65,12 +71,23 @@ func commands() []command {
 				if pages < 0 {
 					return fmt.Errorf("%w: --pages cannot be negative", ErrUsage)
 				}
+				if pageSize < 0 || pageSize > censysx.MaxSearchPageSize {
+					return fmt.Errorf("%w: --page-size must be between 1 and %d", ErrUsage, censysx.MaxSearchPageSize)
+				}
+				if openWeb {
+					return openInBrowser(s, censysx.SearchURL(query))
+				}
+				show, err := newShape(allFields, fieldList)
+				if err != nil {
+					return err
+				}
 				return runSearch(ctx, s, censysx.SearchParams{
 					Query:      query,
+					Fields:     show.request,
 					PageSize:   pageSize,
 					AllFields:  allFields,
 					Collection: collection,
-				}, pages)
+				}, pages, show)
 			},
 		},
 		{
@@ -81,6 +98,9 @@ func commands() []command {
 				fs.StringVar(&inputFile, "f", "", "read targets from a file, one per line")
 				fs.StringVar(&atTime, "at", "", "snapshot time as RFC3339, for a historical view")
 				fs.BoolVar(&noBatch, "no-batch", false, "fetch one host per request instead of in batches")
+				fs.BoolVar(&unscanned, "unscanned", false, "in a list, also look up the addresses without scanned services, 1 credit each")
+				fs.BoolVar(&full, "full", false, "write the complete record in the JSON formats, not the summary")
+				fs.StringVar(&fieldList, "fields", "", "comma-separated CenQL fields to write, which also become the table and csv columns")
 			},
 			run: func(ctx context.Context, s *session, args []string) error {
 				targets, err := collectTargets(s, args, inputFile)
@@ -91,10 +111,14 @@ func commands() []command {
 				if err != nil {
 					return err
 				}
-				if noBatch {
-					return runHostsOneByOne(ctx, s, targets, at)
+				show, err := newShape(full, fieldList)
+				if err != nil {
+					return err
 				}
-				return runHosts(ctx, s, targets, at)
+				if noBatch {
+					return runHostsOneByOne(ctx, s, targets, at, show)
+				}
+				return runHosts(ctx, s, targets, censysx.HostLookup{At: at, Unscanned: unscanned}, show)
 			},
 		},
 		{
@@ -331,7 +355,7 @@ func commands() []command {
 		},
 		{
 			name:    "aggregate",
-			args:    "-q QUERY [--field F] [--buckets N]",
+			args:    "QUERY [--field F] [--buckets N]",
 			summary: "bucket a query by field to see how a population is distributed",
 			register: func(fs *flag.FlagSet) {
 				fs.StringVar(&query, "q", "", "CenQL query (required)")
@@ -339,7 +363,10 @@ func commands() []command {
 				fs.IntVar(&buckets, "buckets", 20, "number of buckets to return")
 				fs.StringVar(&collection, "collection", "", "aggregate only the assets in this collection ID")
 			},
-			run: func(ctx context.Context, s *session, _ []string) error {
+			run: func(ctx context.Context, s *session, args []string) error {
+				if query == "" {
+					query = strings.Join(args, " ")
+				}
 				if query == "" {
 					return fmt.Errorf("%w: aggregate needs a query (-q)", ErrUsage)
 				}
@@ -407,11 +434,12 @@ func commands() []command {
 			summary: "start the interactive menu",
 			run: func(ctx context.Context, s *session, _ []string) error {
 				return ui.New(ui.Options{
-					Client: s.client,
-					Format: s.format,
-					In:     s.env.In,
-					Out:    s.out,
-					Msg:    s.env.Msg,
+					Client:  s.client,
+					Format:  s.format,
+					In:      s.env.In,
+					Out:     s.out,
+					Msg:     s.env.Msg,
+					Explore: func(ctx context.Context, c *censysx.Client) error { return runTUI(ctx, s, c) },
 					NewClient: func(c config.Credentials) *censysx.Client {
 						return censysx.New(censysx.Options{OrgID: c.OrgID, Token: c.Token})
 					},
@@ -420,7 +448,7 @@ func commands() []command {
 		},
 	}
 
-	groups := [][]command{core, assetCommands(), accountCommands(), collectionCommands(), tagCommands(), threatCommands(), {completionCommand()}}
+	groups := [][]command{core, assetCommands(), parityCommands(), accountCommands(), collectionCommands(), tagCommands(), threatCommands(), {tuiCommand(), fieldsCommand(), completionCommand()}}
 	var all []command
 	for _, g := range groups {
 		all = append(all, g...)
@@ -429,18 +457,26 @@ func commands() []command {
 }
 
 // runSearch streams every page of a query through the session's renderer.
-func runSearch(ctx context.Context, s *session, params censysx.SearchParams, pages int) error {
+func runSearch(ctx context.Context, s *session, params censysx.SearchParams, pages int, show shape) error {
 	stream := s.stream()
-	count := 0
+	count, unknown := 0, 0
 
 	err := s.client.SearchEach(ctx, params, pages, func(page censysx.SearchPage) error {
-		for _, rec := range censysx.HostRecordsFromHits(page.Hits) {
-			if err := stream.Host(rec); err != nil {
+		for _, hit := range page.Hits {
+			rec, known, err := show.hit(hit)
+			if err != nil {
+				return err
+			}
+			if !known {
+				unknown++
+				continue
+			}
+			if err := stream.Record(rec); err != nil {
 				return err
 			}
 			count++
 		}
-		s.infof("%d hosts written (%.0f match the query)", count, page.TotalHits)
+		s.infof("%d results written (%.0f match the query)", count, page.TotalHits)
 		return nil
 	})
 	if closeErr := stream.Close(); err == nil {
@@ -449,35 +485,46 @@ func runSearch(ctx context.Context, s *session, params censysx.SearchParams, pag
 	// Whatever was written before the interrupt is valid and already flushed,
 	// but the run did not complete, so the status still has to say so.
 	if Interrupted(ctx, err) {
-		s.warnf("interrupted after %d hosts; results so far are written", count)
+		s.warnf("interrupted after %d results; results so far are written", count)
 		return ctx.Err()
 	}
 	if err != nil {
 		return err
+	}
+	if unknown > 0 {
+		s.warnf("%d results of a kind this version does not know were skipped", unknown)
 	}
 
 	if count == 0 {
 		s.warnf("no results")
 		return nil
 	}
-	s.okf("%d hosts written", count)
+	s.okf("%d results written", count)
 	return nil
 }
 
-// runHosts fetches targets through the batch endpoint, which costs one request
-// per hundred hosts instead of one per host.
-func runHosts(ctx context.Context, s *session, targets []string, at *time.Time) error {
-	batches := (len(targets) + censysx.MaxBatchSize - 1) / censysx.MaxBatchSize
-	s.infof("%d hosts to fetch in %d request(s), 1 credit each", len(targets), batches)
+// runHosts fetches targets the cheapest way available: by searching for them, a
+// hundred for one credit, or through the batch endpoint at one credit each.
+func runHosts(ctx context.Context, s *session, targets []string, opts censysx.HostLookup, show shape) error {
+	extra := ""
+	searched := s.client.SearchesHosts(len(targets), opts.At)
+	if searched && opts.Unscanned {
+		extra = ", plus 1 for each address without scanned services"
+	}
+	s.infof("%d hosts to fetch for %d credit(s)%s", len(targets), s.client.HostsCost(len(targets), opts), extra)
 
 	stream := s.stream()
 	passive := 0
-	found, missing, err := s.client.HostsEach(ctx, targets, at, func(host components.Host) error {
+	found, missing, err := s.client.FindHosts(ctx, targets, opts, func(host components.Host) error {
 		rec := censysx.NewHostRecord(&host)
 		if !rec.Scanned() {
 			passive++
 		}
-		return stream.Host(rec)
+		row, err := show.host(rec)
+		if err != nil {
+			return err
+		}
+		return stream.Record(row)
 	})
 	if closeErr := stream.Close(); err == nil {
 		err = closeErr
@@ -490,6 +537,14 @@ func runHosts(ctx context.Context, s *session, targets []string, at *time.Time) 
 		return err
 	}
 
+	if searched && !opts.Unscanned {
+		s.okf("%d hosts written", found)
+		if missing > 0 {
+			s.warnf("%d of %d have no scanned services and were left out; --unscanned looks them up for 1 credit each, enrich for none",
+				missing, len(targets))
+		}
+		return nil
+	}
 	s.okf("%d hosts written, %d not present in Censys", found, missing)
 	reportPassive(s, passive, found)
 	return nil
@@ -506,10 +561,10 @@ func reportPassive(s *session, passive, total int) {
 	s.warnf("%d of %d have no scanned services", passive, total)
 }
 
-// runHostsOneByOne fetches each target separately. It costs the same in credits
-// but many more round trips; its value is that a failure names the host that
+// runHostsOneByOne fetches each target separately. It costs one
+// credit per host and many round trips; its value is that a failure names the host that
 // caused it, which the batch endpoint cannot do.
-func runHostsOneByOne(ctx context.Context, s *session, targets []string, at *time.Time) error {
+func runHostsOneByOne(ctx context.Context, s *session, targets []string, at *time.Time, show shape) error {
 	s.infof("%d hosts to fetch, one request each, 1 credit each", len(targets))
 
 	stream := s.stream()
@@ -548,7 +603,11 @@ func runHostsOneByOne(ctx context.Context, s *session, targets []string, at *tim
 		if !rec.Scanned() {
 			passive++
 		}
-		if err := stream.Host(rec); err != nil {
+		row, err := show.host(rec)
+		if err == nil {
+			err = stream.Record(row)
+		}
+		if err != nil {
 			_ = stream.Close()
 			return err
 		}
@@ -805,16 +864,17 @@ func collectTargets(s *session, args []string, file string) ([]string, error) {
 	return targets, nil
 }
 
-// parseAtTime accepts an RFC3339 timestamp or a bare date.
+// parseAtTime accepts an RFC3339 timestamp, a bare date, or a date with a time
+// to the minute (UTC), which is what the legacy Python CLI took.
 func parseAtTime(value string) (*time.Time, error) {
 	value = strings.TrimSpace(value)
 	if value == "" {
 		return nil, nil
 	}
-	for _, layout := range []string{time.RFC3339, time.DateOnly} {
+	for _, layout := range []string{time.RFC3339, time.DateOnly, "2006-01-02 15:04"} {
 		if t, err := time.Parse(layout, value); err == nil {
 			return &t, nil
 		}
 	}
-	return nil, fmt.Errorf("%w: --at wants an RFC3339 timestamp or YYYY-MM-DD, got %q", ErrUsage, value)
+	return nil, fmt.Errorf("%w: times are RFC3339, YYYY-MM-DD or 'YYYY-MM-DD HH:MM', got %q", ErrUsage, value)
 }

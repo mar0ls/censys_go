@@ -101,6 +101,13 @@ else
 	echo "  skip   cert (no certificate found on $ip)"
 fi
 run "search"                  search -q 'host.services.port=22' --pages 1
+run "search --full"           search 'host.services.port=22' --page-size 1 --full
+run "search --fields"         search 'host.services.port=22' --page-size 1 --fields host.ip,host.services.software.version
+run "search (certificates)"   search "cert.names: \"$name\"" --page-size 1
+run "search (web properties)" search "web.hostname: \"$name\"" --page-size 1
+run "view"                    view "$ip"
+run "subdomains"              subdomains "$name"
+run "hnri"                    hnri "$ip"
 run "aggregate"               aggregate -q 'host.services.port=22' --field host.location.country
 
 if [ "${SMOKE_RESCAN:-0}" = 1 ]; then

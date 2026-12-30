@@ -120,12 +120,12 @@ func TestCSVHasHeaderAndOneRowPerHost(t *testing.T) {
 	if rows[1][0] != "198.51.100.7" || rows[1][1] != "64500" {
 		t.Errorf("row = %v", rows[1])
 	}
-	if rows[1][6] != "deadbeef" {
-		t.Errorf("cert_sha256 = %q, want deadbeef", rows[1][6])
+	if rows[1][8] != "deadbeef" {
+		t.Errorf("cert_sha256 = %q, want deadbeef", rows[1][8])
 	}
 	// Ports must be sorted, not left in scan order.
-	if rows[2][4] != "80,8080" {
-		t.Errorf("ports = %q, want 80,8080", rows[2][4])
+	if rows[2][6] != "80,8080" {
+		t.Errorf("ports = %q, want 80,8080", rows[2][6])
 	}
 }
 
