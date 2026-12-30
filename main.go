@@ -29,6 +29,7 @@ func main() {
 	os.Exit(run())
 }
 
+// run executes the command line and returns the exit status.
 func run() int {
 	// A single Ctrl+C cancels in-flight work so partial results still get
 	// written; a second one is left to the runtime to abort hard.
@@ -54,7 +55,7 @@ func run() int {
 		fmt.Fprintf(os.Stderr, "[Error] %v\n", err)
 		return exitUsage
 	default:
-		fmt.Fprintf(os.Stderr, "[Error] %s\n", censysx.Explain(err))
+		fmt.Fprintf(os.Stderr, "[Error] %s\n", censysx.Describe(err))
 		return exitError
 	}
 }

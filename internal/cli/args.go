@@ -9,7 +9,7 @@ import (
 // remaining arguments in their original order.
 //
 // It walks the tokens the way flag.Parse would, so a flag's value is never
-// mistaken for the command: in `censys --format table host 1.2.3.4`, "table" is
+// mistaken for the command: in `censys_go --format table host 1.2.3.4`, "table" is
 // consumed as the value of --format and "host" is the command. known describes
 // the global flags, which are the only ones that may appear before the command.
 func splitCommand(known *flag.FlagSet, args []string) (name string, rest []string) {
@@ -38,7 +38,7 @@ func splitCommand(known *flag.FlagSet, args []string) (name string, rest []strin
 
 // permute reorders args so that every flag precedes every positional argument.
 // The standard flag package stops parsing at the first positional, which would
-// make `censys host 1.2.3.4 --format csv` silently treat "--format" as a target.
+// make `censys_go host 1.2.3.4 --format csv` silently treat "--format" as a target.
 //
 // Relative order is preserved within each group, and everything after a literal
 // "--" is left untouched as positional.

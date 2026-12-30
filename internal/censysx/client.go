@@ -12,7 +12,7 @@ import (
 // Defaults applied when Options leaves a field at its zero value.
 const (
 	DefaultTimeout  = 60 * time.Second
-	DefaultPageSize = 50
+	DefaultPageSize = 100 // the API maximum; a page costs the same however full it is
 )
 
 // retryBudgetRatio is the share of Timeout the retry loop may consume. Leaving

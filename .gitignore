@@ -13,3 +13,8 @@ censys_go_bin*
 
 results/
 
+
+org-check-out/
+
+# local credentials
+/config.json

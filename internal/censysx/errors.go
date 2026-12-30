@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 
 	"github.com/censys/censys-sdk-go/models/sdkerrors"
 )
@@ -36,7 +37,7 @@ func IsAuth(err error) bool {
 	return false
 }
 
-// IsNotFound reports whether the requested asset is simply absent from Censys.
+// IsNotFound reports whether the requested asset is absent from Censys.
 func IsNotFound(err error) bool {
 	return StatusOf(err) == http.StatusNotFound
 }
@@ -46,6 +47,39 @@ type problemDocument struct {
 	Title  string `json:"title"`
 	Detail string `json:"detail"`
 	Status int    `json:"status"`
+	Errors []struct {
+		Message  string `json:"message"`
+		Location string `json:"location"`
+	} `json:"errors"`
+}
+
+// reasons joins the individual problems the API listed. The title and detail of
+// a rejected query only say "Query error"; which field was wrong, and what it
+// was probably meant to be, is here.
+func (p problemDocument) reasons() string {
+	var out []string
+	for _, e := range p.Errors {
+		switch {
+		case e.Message == "":
+		case e.Location != "":
+			out = append(out, e.Message+" ("+e.Location+")")
+		default:
+			out = append(out, e.Message)
+		}
+	}
+	return strings.Join(out, "; ")
+}
+
+// withReasons appends the individual problems to a one-line summary.
+func withReasons(line, reasons string) string {
+	switch {
+	case reasons == "" || strings.Contains(line, reasons):
+		return line
+	case line == "":
+		return reasons
+	default:
+		return line + ": " + reasons
+	}
 }
 
 // Explain renders err for a human, unwrapping the SDK's JSON-blob error strings
@@ -68,7 +102,12 @@ func Explain(err error) string {
 		if model.Detail != nil {
 			detail = *model.Detail
 		}
-		if line := joinProblem(title, detail); line != "" {
+		// The SDK's typed details vary by version, so read them back from JSON.
+		var problem problemDocument
+		if raw, err := json.Marshal(model); err == nil {
+			_ = json.Unmarshal(raw, &problem)
+		}
+		if line := withReasons(joinProblem(title, detail), problem.reasons()); line != "" {
 			return line
 		}
 	}
@@ -81,7 +120,7 @@ func Explain(err error) string {
 		// a 422 reads as a bare "API error occurred".
 		var problem problemDocument
 		if json.Unmarshal([]byte(sdkErr.Body), &problem) == nil {
-			if line := joinProblem(problem.Title, problem.Detail); line != "" {
+			if line := withReasons(joinProblem(problem.Title, problem.Detail), problem.reasons()); line != "" {
 				return fmt.Sprintf("%s (HTTP %d)", line, sdkErr.StatusCode)
 			}
 		}
@@ -91,6 +130,7 @@ func Explain(err error) string {
 	return err.Error()
 }
 
+// joinProblem joins whichever of title and detail are present.
 func joinProblem(title, detail string) string {
 	switch {
 	case title != "" && detail != "":

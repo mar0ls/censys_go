@@ -42,7 +42,7 @@ func (c *Client) HostsBatch(ctx context.Context, ids []string, at *time.Time) ([
 //
 // The batch endpoint is one request per chunk rather than one per host, which
 // is the difference between a handful of round trips and several hundred when
-// sweeping a result set. Hosts Censys has no record of are simply absent from
+// sweeping a result set. Hosts Censys has no record of are absent from
 // the response; missing reports how many were dropped that way.
 func (c *Client) HostsEach(ctx context.Context, ids []string, at *time.Time, fn func(components.Host) error) (found, missing int, err error) {
 	for start := 0; start < len(ids); start += MaxBatchSize {

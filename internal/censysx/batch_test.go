@@ -36,7 +36,7 @@ func batchServer(t *testing.T, known map[string]bool) (*Client, *[][]string) {
 
 		results := make([]any, 0, len(req.HostIds))
 		for _, id := range req.HostIds {
-			// A host Censys has never seen is simply absent from the response.
+			// A host Censys has never seen is absent from the response.
 			if known != nil && !known[id] {
 				continue
 			}

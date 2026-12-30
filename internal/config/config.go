@@ -79,7 +79,12 @@ func Load() (Credentials, error) {
 	if err != nil {
 		return Credentials{}, err
 	}
-	data, err := os.ReadFile(path) // #nosec G304 -- path is derived from the user's own home directory
+	return LoadFile(path)
+}
+
+// LoadFile reads credentials from any file in the stored format, for importing.
+func LoadFile(path string) (Credentials, error) {
+	data, err := os.ReadFile(path) // #nosec G304 -- the user's own config, or a file they named
 	if err != nil {
 		return Credentials{}, err
 	}
@@ -87,6 +92,7 @@ func Load() (Credentials, error) {
 	if err := json.Unmarshal(data, &c); err != nil {
 		return Credentials{}, fmt.Errorf("parsing %s: %w", path, err)
 	}
+	c.OrgID, c.Token = strings.TrimSpace(c.OrgID), strings.TrimSpace(c.Token)
 	return c, nil
 }
 
@@ -105,6 +111,10 @@ func Save(c Credentials) error {
 	}
 	if err := os.WriteFile(path, data, 0600); err != nil {
 		return fmt.Errorf("writing %s: %w", path, err)
+	}
+	// WriteFile keeps the mode of a file that already exists.
+	if err := os.Chmod(path, 0600); err != nil {
+		return fmt.Errorf("restricting %s: %w", path, err)
 	}
 	return nil
 }
@@ -182,4 +192,17 @@ func homeDir() (string, error) {
 		}
 	}
 	return "", errors.New("cannot determine the user's home directory")
+}
+
+// Delete removes the stored credentials. A file that is already gone is not an
+// error, so clearing twice is harmless.
+func Delete() error {
+	path, err := Path()
+	if err != nil {
+		return err
+	}
+	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("removing %s: %w", path, err)
+	}
+	return nil
 }

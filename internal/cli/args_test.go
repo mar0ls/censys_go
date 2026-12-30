@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/url"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -170,5 +171,21 @@ func TestConsumesNextIgnoresUnknownFlags(t *testing.T) {
 	fs := globalsFlagSet()
 	if consumesNext(fs, "--nonexistent") {
 		t.Error("an unknown flag must not swallow the next token")
+	}
+}
+
+func TestSplitCommandAfterDoubleDash(t *testing.T) {
+	probe := flag.NewFlagSet("t", flag.ContinueOnError)
+	(&globals{}).register(probe)
+
+	name, rest := splitCommand(probe, []string{"--quiet", "--", "host", "198.51.100.1"})
+	if name != "host" || strings.Join(rest, " ") != "--quiet -- 198.51.100.1" {
+		t.Errorf("name=%q rest=%v", name, rest)
+	}
+	if name, rest := splitCommand(probe, []string{"--"}); name != "" || len(rest) != 1 {
+		t.Errorf("a lone -- has no command: name=%q rest=%v", name, rest)
+	}
+	if name, _ := splitCommand(probe, []string{"--format", "table"}); name != "" {
+		t.Errorf("a flag's value is not the command: %q", name)
 	}
 }
